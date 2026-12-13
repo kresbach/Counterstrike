@@ -1,0 +1,177 @@
+// Alle Klänge werden zur Laufzeit synthetisiert (WebAudio), keine Audiodateien nötig.
+let ctx = null, master = null, noiseBuf = null;
+const listener = { x: 0, y: 0, z: 0, yaw: 0 };
+let volume = 0.6;
+
+function ensure() {
+  if (ctx) return true;
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+  } catch { return false; }
+  master = ctx.createGain();
+  master.gain.value = volume;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -14; comp.ratio.value = 6;
+  master.connect(comp); comp.connect(ctx.destination);
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return true;
+}
+
+function spatial(pos, ref = 8) {
+  if (!pos) return { gain: 1, pan: 0 };
+  const dx = pos.x - listener.x, dy = (pos.y || 0) - listener.y, dz = pos.z - listener.z;
+  const d = Math.hypot(dx, dy, dz);
+  const gain = 1 / (1 + Math.pow(d / ref, 1.4));
+  if (d < 0.5) return { gain, pan: 0 };
+  const rx = Math.cos(listener.yaw), rz = -Math.sin(listener.yaw);
+  const pan = Math.max(-1, Math.min(1, (dx * rx + dz * rz) / Math.hypot(dx, dz || 1e-6) * 0.8));
+  return { gain, pan, d };
+}
+
+function out(pos, ref, vol) {
+  const s = spatial(pos, ref);
+  const g = ctx.createGain();
+  g.gain.value = s.gain * vol;
+  if (ctx.createStereoPanner) {
+    const p = ctx.createStereoPanner();
+    p.pan.value = s.pan || 0;
+    g.connect(p); p.connect(master);
+  } else g.connect(master);
+  return { node: g, gain: s.gain };
+}
+
+function noise(dest, t0, dur, type, freq, q = 0.7, attack = 0.002, peak = 1, sweepTo = null) {
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.playbackRate.value = 0.8 + Math.random() * 0.4;
+  const f = ctx.createBiquadFilter();
+  f.type = type; f.frequency.value = freq; f.Q.value = q;
+  if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t0 + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(peak, t0 + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(f); f.connect(g); g.connect(dest);
+  src.start(t0, Math.random() * 1.5); src.stop(t0 + dur + 0.05);
+}
+
+function tone(dest, t0, dur, freq, type = 'sine', peak = 0.5, endFreq = null, attack = 0.003) {
+  const o = ctx.createOscillator();
+  o.type = type; o.frequency.setValueAtTime(freq, t0);
+  if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, t0 + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(peak, t0 + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(dest);
+  o.start(t0); o.stop(t0 + dur + 0.05);
+}
+
+export const Sound = {
+  init() { ensure(); if (ctx && ctx.state === 'suspended') ctx.resume(); },
+  setVolume(v) { volume = v; if (master) master.gain.value = v; },
+  setListener(x, y, z, yaw) { listener.x = x; listener.y = y; listener.z = z; listener.yaw = yaw; },
+
+  shot(snd, pos, silenced = false) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    if (silenced) {
+      const o = out(pos, 5, 0.5);
+      if (o.gain < 0.01) return;
+      noise(o.node, t, 0.09, 'bandpass', 2500, 1.2, 0.002, 0.8);
+      noise(o.node, t, 0.05, 'highpass', 5000, 0.7, 0.001, 0.3);
+      return;
+    }
+    const o = out(pos, 9, snd.v);
+    if (o.gain < 0.005) return;
+    // Entfernte Schüsse dumpfer
+    const far = Math.max(0.25, o.gain);
+    noise(o.node, t, snd.d, 'lowpass', snd.f * (0.5 + far * 0.5), 0.8, 0.001, 1);
+    noise(o.node, t, snd.d * 0.4, 'highpass', 3000, 0.5, 0.001, 0.35 * far);
+    if (snd.t) tone(o.node, t, 0.12, snd.t * 1.8, 'sine', 0.9, snd.t * 0.5, 0.001);
+  },
+  click(pos) { if (!ctx) return; const o = out(pos, 3, 0.5); tone(o.node, ctx.currentTime, 0.03, 1800, 'square', 0.3); },
+  reload(pos, dur) {
+    if (!ctx) return;
+    const o = out(pos, 4, 0.5);
+    const t = ctx.currentTime;
+    tone(o.node, t + 0.15, 0.04, 900, 'square', 0.25);
+    noise(o.node, t + 0.2, 0.06, 'bandpass', 1500, 2, 0.002, 0.5);
+    tone(o.node, t + Math.max(0.4, dur - 0.35), 0.05, 1200, 'square', 0.3);
+    noise(o.node, t + Math.max(0.45, dur - 0.3), 0.07, 'bandpass', 2200, 2, 0.002, 0.6);
+  },
+  shell(pos) { if (!ctx) return; const o = out(pos, 3, 0.4); const t = ctx.currentTime; tone(o.node, t, 0.04, 700, 'square', 0.2); noise(o.node, t + 0.05, 0.05, 'bandpass', 1800, 2, 0.002, 0.4); },
+  draw(pos) { if (!ctx) return; const o = out(pos, 3, 0.35); noise(o.node, ctx.currentTime, 0.12, 'bandpass', 1200, 1.5, 0.01, 0.6, 3000); },
+  zoom() { if (!ctx) return; const o = out(null, 1, 0.3); tone(o.node, ctx.currentTime, 0.03, 2400, 'square', 0.2); },
+  step(pos, own) {
+    if (!ctx) return;
+    const o = out(pos, own ? 2 : 4, own ? 0.25 : 0.55);
+    if (o.gain < 0.02) return;
+    noise(o.node, ctx.currentTime, 0.07, 'lowpass', 500 + Math.random() * 300, 1, 0.004, 0.9);
+    noise(o.node, ctx.currentTime, 0.04, 'highpass', 4000, 0.7, 0.002, 0.15);
+  },
+  land(pos) { if (!ctx) return; const o = out(pos, 3, 0.5); noise(o.node, ctx.currentTime, 0.12, 'lowpass', 350, 1, 0.003, 1); },
+  hit(pos, headshot, helmet) {
+    if (!ctx) return;
+    const o = out(pos, 6, 0.8);
+    const t = ctx.currentTime;
+    noise(o.node, t, 0.08, 'lowpass', 900, 1, 0.002, 0.9);
+    if (headshot) {
+      if (helmet) tone(o.node, t, 0.25, 3200, 'triangle', 0.5, 2600);
+      noise(o.node, t, 0.1, 'bandpass', 1800, 3, 0.002, 0.8);
+    }
+  },
+  ricochet(pos) {
+    if (!ctx || Math.random() > 0.35) return;
+    const o = out(pos, 4, 0.25);
+    if (o.gain < 0.05) return;
+    tone(o.node, ctx.currentTime, 0.18, 2000 + Math.random() * 2500, 'sine', 0.25, 900 + Math.random() * 500);
+  },
+  impact(pos) { if (!ctx) return; const o = out(pos, 3, 0.35); if (o.gain < 0.05) return; noise(o.node, ctx.currentTime, 0.05, 'bandpass', 1200 + Math.random() * 1500, 1.5, 0.001, 0.8); },
+  knife(pos, hitSomething) {
+    if (!ctx) return;
+    const o = out(pos, 4, 0.5);
+    const t = ctx.currentTime;
+    noise(o.node, t, 0.18, 'bandpass', 900, 2, 0.03, 0.6, 4000);
+    if (hitSomething) tone(o.node, t + 0.05, 0.15, 2600, 'triangle', 0.35, 1800);
+  },
+  bounce(pos) { if (!ctx) return; const o = out(pos, 4, 0.5); tone(o.node, ctx.currentTime, 0.06, 800 + Math.random() * 300, 'triangle', 0.4); },
+  pin(pos) { if (!ctx) return; const o = out(pos, 3, 0.4); tone(o.node, ctx.currentTime, 0.05, 2200, 'square', 0.15); noise(o.node, ctx.currentTime + 0.05, 0.08, 'highpass', 3000, 1, 0.002, 0.3); },
+  explosion(pos, big = false) {
+    if (!ctx) return;
+    const o = out(pos, big ? 40 : 18, big ? 1.6 : 1.2);
+    const t = ctx.currentTime;
+    noise(o.node, t, big ? 3 : 1.6, 'lowpass', big ? 500 : 800, 0.7, 0.005, 1, 80);
+    noise(o.node, t, 0.3, 'highpass', 1500, 0.5, 0.002, 0.5);
+    tone(o.node, t, big ? 1.5 : 0.8, 70, 'sine', 1, 25, 0.005);
+  },
+  flashbang(pos) { if (!ctx) return; const o = out(pos, 15, 1.2); const t = ctx.currentTime; noise(o.node, t, 0.5, 'highpass', 800, 0.6, 0.001, 1); tone(o.node, t, 0.3, 120, 'sine', 0.8, 40); },
+  ringing(strength) {
+    if (!ctx) return;
+    const g = ctx.createGain(); g.gain.value = 0.25 * strength; g.connect(master);
+    tone(g, ctx.currentTime, 1 + 3 * strength, 3400, 'sine', 0.5, 3300, 0.05);
+  },
+  smoke(pos) { if (!ctx) return; const o = out(pos, 8, 0.6); noise(o.node, ctx.currentTime, 2.5, 'highpass', 2500, 0.6, 0.05, 0.5); },
+  beep(pos, high = false) { if (!ctx) return; const o = out(pos, 10, 0.6); tone(o.node, ctx.currentTime, 0.09, high ? 2600 : 2000, 'square', 0.25); },
+  keypad(pos, i) { if (!ctx) return; const o = out(pos, 4, 0.5); tone(o.node, ctx.currentTime, 0.08, 900 + (i % 5) * 180, 'square', 0.2); },
+  defuseTick(pos) { if (!ctx) return; const o = out(pos, 4, 0.5); noise(o.node, ctx.currentTime, 0.04, 'bandpass', 3000, 3, 0.002, 0.5); },
+  pickup(pos) { if (!ctx) return; const o = out(pos, 3, 0.4); tone(o.node, ctx.currentTime, 0.05, 1400, 'square', 0.15); tone(o.node, ctx.currentTime + 0.06, 0.05, 1000, 'square', 0.15); },
+  buy() { if (!ctx) return; const o = out(null, 1, 0.3); tone(o.node, ctx.currentTime, 0.06, 1500, 'square', 0.2); },
+  denied() { if (!ctx) return; const o = out(null, 1, 0.3); tone(o.node, ctx.currentTime, 0.15, 220, 'square', 0.25); },
+  jingle(win) {
+    if (!ctx) return;
+    const o = out(null, 1, 0.3);
+    const t = ctx.currentTime;
+    const notes = win ? [523, 659, 784, 1046] : [392, 349, 311, 262];
+    notes.forEach((f, i) => tone(o.node, t + i * 0.12, 0.35, f, 'triangle', 0.35));
+  },
+  radio() {
+    if (!ctx) return;
+    const o = out(null, 1, 0.25);
+    const t = ctx.currentTime;
+    noise(o.node, t, 0.15, 'bandpass', 2000, 4, 0.005, 0.5);
+    tone(o.node, t + 0.15, 0.1, 1300, 'square', 0.15);
+  },
+};

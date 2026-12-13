@@ -1,0 +1,182 @@
+// Einstieg: Menü, Eingabe, Spielschleife.
+import { Game } from './game.js';
+import { Sound } from './audio.js';
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('view');
+const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high' };
+try { Object.assign(opts, JSON.parse(localStorage.getItem('sandsturm-opts') || '{}')); } catch { /* egal */ }
+
+function bindSeg(id, key, num = false) {
+  const el = $(id);
+  el.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('on', String(opts[key]) === b.dataset.v);
+    b.addEventListener('click', () => {
+      el.querySelectorAll('button').forEach((x) => x.classList.remove('on'));
+      b.classList.add('on');
+      opts[key] = num ? +b.dataset.v : b.dataset.v;
+    });
+  });
+}
+bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx');
+$('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
+$('optSens').addEventListener('input', (e) => { opts.sens = +e.target.value; $('sensv').textContent = opts.sens.toFixed(2); });
+$('optVol').value = opts.volume;
+$('optVol').addEventListener('input', (e) => { opts.volume = +e.target.value; Sound.setVolume(opts.volume); });
+
+let game = null;
+let last = 0;
+let boardHeld = false;
+const keys = new Set();
+
+function locked() { return document.pointerLockElement === canvas; }
+function requestLock() {
+  try {
+    const r = canvas.requestPointerLock({ unadjustedMovement: true });
+    if (r && r.catch) r.catch(() => { try { canvas.requestPointerLock(); } catch { /* egal */ } });
+  } catch { try { canvas.requestPointerLock(); } catch { /* egal */ } }
+}
+
+function startGame() {
+  localStorage.setItem('sandsturm-opts', JSON.stringify(opts));
+  Sound.init(); Sound.setVolume(opts.volume);
+  if (game) game.dispose();
+  game = new Game(canvas, opts);
+  window.__game = game;
+  game.onRequestLock = requestLock;
+  game.onGameOver = (title, text) => {
+    document.exitPointerLock && document.exitPointerLock();
+    $('goTitle').textContent = title; $('goText').textContent = text;
+    $('gameover').classList.remove('hidden');
+  };
+  game.start();
+  $('menu').classList.add('hidden');
+  $('gameover').classList.add('hidden');
+  game.hud.show(true);
+  requestLock();
+}
+$('startBtn').addEventListener('click', startGame);
+$('againBtn').addEventListener('click', startGame);
+$('resumeBtn').addEventListener('click', () => { requestLock(); });
+$('quitBtn').addEventListener('click', () => {
+  if (game) { game.dispose(); game.hud.show(false); game = null; }
+  $('pause').classList.add('hidden'); $('menu').classList.remove('hidden');
+});
+
+document.addEventListener('pointerlockchange', () => {
+  if (!game || game.over) return;
+  if (locked()) { $('pause').classList.add('hidden'); game.paused = false; }
+  else if (!game.hud.buyOpen) { game.paused = true; $('pause').classList.remove('hidden'); clearInput(); }
+});
+canvas.addEventListener('click', () => { if (game && !locked() && !game.hud.buyOpen) requestLock(); });
+
+function clearInput() {
+  keys.clear();
+  if (!game) return;
+  const i = game.player.input;
+  i.f = i.s = 0; i.fire = i.alt = i.jump = i.crouch = i.walk = i.use = false;
+}
+
+function applyKeys() {
+  if (!game) return;
+  const i = game.player.input;
+  i.f = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+  i.s = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+  i.jump = keys.has('Space');
+  i.crouch = keys.has('KeyC') || keys.has('ControlLeft') || keys.has('ControlRight');
+  i.walk = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  i.use = keys.has('KeyE');
+}
+
+addEventListener('keydown', (e) => {
+  if (!game || game.over) return;
+  const buyOpen = game.hud.buyOpen;
+  if (e.code === 'Tab') { e.preventDefault(); boardHeld = true; game.hud.showBoard(true); return; }
+  if (buyOpen) {
+    e.preventDefault();
+    if (e.code === 'KeyB' || e.code === 'Escape') { game.hud.closeBuy(e.code === 'KeyB'); if (e.code === 'Escape') { game.paused = true; $('pause').classList.remove('hidden'); } return; }
+    const m = e.code.match(/^(Digit|Numpad)(\d)$/);
+    if (e.code === 'Backspace') { game.hud.buyCat = -1; game.hud.renderBuy(); return; }
+    if (m) {
+      const n = +m[2];
+      if (n === 0) {
+        if (game.hud.buyCat >= 0 && game.hud.hasTenth()) game.hud.buyKey(10);
+        else { game.hud.buyCat = -1; game.hud.renderBuy(); }
+      } else game.hud.buyKey(n);
+    }
+    return;
+  }
+  if (!locked()) return;
+  if (e.ctrlKey && e.code !== 'ControlLeft' && e.code !== 'ControlRight') e.preventDefault();
+  if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
+  keys.add(e.code);
+  applyKeys();
+  const p = game.player;
+  if (e.repeat) return;
+  switch (e.code) {
+    case 'Digit1': p.select('primary'); break;
+    case 'Digit2': p.select('secondary'); break;
+    case 'Digit3': p.select('knife'); break;
+    case 'Digit4': if (['he', 'flash', 'smoke'].includes(p.cur)) p.cycleNade(); else { const n = ['he', 'flash', 'smoke'].find((x) => p.nades[x] > 0); if (n) p.select(n); } break;
+    case 'Digit5': p.select('c4'); break;
+    case 'KeyQ': if (p.hasSlot(p.last)) p.select(p.last); break;
+    case 'KeyR': p.input.reload = true; break;
+    case 'KeyG': game.playerDrop(); break;
+    case 'KeyE': if (game.bomb.state !== 'planted' || p.team !== 'CT') game.playerUse(); break;
+    case 'KeyB': game.hud.openBuy(); clearInput(); break;
+  }
+});
+addEventListener('keyup', (e) => {
+  if (e.code === 'Tab') { boardHeld = false; if (game) game.hud.showBoard(false); }
+  keys.delete(e.code);
+  applyKeys();
+});
+addEventListener('blur', clearInput);
+
+canvas.addEventListener('mousedown', (e) => {
+  if (!game || !locked()) return;
+  if (!game.player.alive) { if (e.button === 0) game.nextSpec(); return; }
+  if (e.button === 0) game.player.input.fire = true;
+  if (e.button === 2) game.player.input.alt = true;
+});
+addEventListener('mouseup', (e) => {
+  if (!game) return;
+  if (e.button === 0) game.player.input.fire = false;
+  if (e.button === 2) game.player.input.alt = false;
+});
+addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('wheel', (e) => {
+  if (!game || !locked() || !game.player.alive) return;
+  const order = ['primary', 'secondary', 'knife', 'he', 'flash', 'smoke', 'c4'];
+  const p = game.player;
+  const avail = order.filter((s) => p.hasSlot(s));
+  let i = avail.indexOf(p.cur);
+  i = (i + (e.deltaY > 0 ? 1 : -1) + avail.length) % avail.length;
+  p.select(avail[i]);
+}, { passive: true });
+
+addEventListener('mousemove', (e) => {
+  if (!game || !locked()) return;
+  const p = game.player;
+  game.mouseDX += e.movementX; game.mouseDY += e.movementY;
+  if (!p.alive || game.paused) return;
+  let s = 0.0022 * opts.sens;
+  const def = p.curDef();
+  if (p.zoom && def.zoom) s *= def.zoom[p.zoom - 1] / 90;
+  p.yaw -= e.movementX * s;
+  p.pitch = Math.max(-1.5, Math.min(1.5, p.pitch - e.movementY * s));
+});
+
+function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (t - last) / 1000 || 0.016);
+  last = t;
+  if (!game) return;
+  if (!game.paused && !game.over) {
+    // Feste Teilschritte für stabile Physik
+    let rest = dt;
+    while (rest > 1e-4) { const s = Math.min(rest, 1 / 90); game.update(s); rest -= s; if (game.over) break; }
+  }
+  if (game) game.render(dt);
+}
+requestAnimationFrame(frame);

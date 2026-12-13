@@ -1,0 +1,362 @@
+// Bot-KI: Wahrnehmung, Zielen, Kampf, Ziele (Bombe legen/entschärfen), Wegfindung.
+import * as THREE from 'three';
+import { DIFFICULTY, CELL } from './config.js';
+import { findPath, SITES, siteAt, T_HOLDS, CT_HOLDS, lineOfSight } from './map.js';
+
+const tmp = new THREE.Vector3();
+const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+const rand = (a, b) => a + Math.random() * (b - a);
+
+export class BotBrain {
+  constructor(ent, game, skill) {
+    this.e = ent; this.g = game;
+    this.setSkill(skill);
+    this.reset();
+  }
+  setSkill(skill) { this.sk = DIFFICULTY[skill] || DIFFICULTY.normal; }
+  reset() {
+    this.path = null; this.pathIdx = 0; this.pathGoal = null; this.repathAt = 0;
+    this.waypoints = []; this.hold = null; this.holdReached = false;
+    this.target = null; this.reactAt = 0; this.spotTime = 0; this.lastSeen = null; this.lastSeenTime = -10;
+    this.aimErr = new THREE.Vector3(); this.aimHead = false;
+    this.strafeDir = 1; this.strafeUntil = 0; this.crouchUntil = 0;
+    this.pauseUntil = 0; this.burstLen = 3; this.semiToggle = false;
+    this.thinkAt = 0; this.lookAt = null; this.lookUntil = 0; this.heard = null;
+    this.stuckCheck = 0; this.stuckPos = new THREE.Vector3(); this.unstickUntil = 0;
+    this.throwPlan = null; this.startDelay = 0; this.role = null; this.site = null;
+    this.glanceAt = 0; this.glanceYaw = 0;
+    this.moveDir = null;
+  }
+
+  // Vom Spiel zu Rundenbeginn gesetzt
+  plan(p) {
+    this.reset();
+    Object.assign(this, p);
+  }
+
+  onDamaged(attacker) {
+    if (!attacker || this.target) return;
+    this.lookAt = attacker.eye(new THREE.Vector3());
+    this.lookUntil = this.g.now + 1.5;
+    this.lastSeen = attacker.pos.clone(); this.lastSeenTime = this.g.now - 1;
+  }
+  hear(pos) {
+    if (this.target) return;
+    this.heard = { pos: pos.clone(), t: this.g.now };
+    if (Math.random() < 0.8) { this.lookAt = new THREE.Vector3(pos.x, pos.y + 1.4, pos.z); this.lookUntil = this.g.now + rand(1, 2.2); }
+  }
+
+  update(dt) {
+    const e = this.e, g = this.g, now = g.now;
+    const inp = e.input;
+    if (!e.alive) return;
+    inp.fire = false; inp.alt = false; inp.use = false; inp.jump = false; inp.walk = false;
+    if (now >= this.thinkAt) { this.think(); this.thinkAt = now + rand(0.08, 0.16); }
+
+    const blind = now < e.blindUntil && e.blindStrength > 0.4;
+    let aimPoint = null;
+    let moving = true;
+
+    // --------- Kampf ---------
+    if (this.target && this.target.alive && this.targetVisible && !blind) {
+      const t = this.target;
+      const dist = e.pos.distanceTo(t.pos);
+      const H = t.height();
+      aimPoint = new THREE.Vector3(t.pos.x, t.pos.y + (this.aimHead ? H - 0.14 : H * 0.62), t.pos.z);
+      // Zielfehler, der mit der Zeit kleiner wird
+      const decay = Math.exp(-(now - this.spotTime) / 0.7);
+      aimPoint.addScaledVector(this.aimErr, dist * (0.25 + decay));
+      // Vorhalten (Bewegung des Ziels)
+      aimPoint.addScaledVector(t.vel, 0.05);
+      const def = e.curDef();
+      // Waffe wählen
+      if (e.cur !== 'primary' && e.cur !== 'secondary' && e.cur !== 'knife') e.select(e.bestSlot());
+      const gun = e.curGun();
+      if (e.cur === 'primary' && gun && gun.mag === 0 && gun.reserve === 0 && e.secondary) e.select('secondary');
+      else if (e.cur === 'primary' && gun && gun.mag === 0 && dist < 12 && e.secondary && e.secondary.mag > 0 && Math.random() < 0.5) e.select('secondary');
+      else if (e.cur === 'knife' && e.bestSlot() !== 'knife') e.select(e.bestSlot());
+      // Zoomen
+      if (def.zoom && def.type === 'sniper' && e.zoom === 0 && !e.rezoomAt && dist > 6 && now >= e.switchEnd) inp.alt = true;
+      // Schießen?
+      const ang = this.angleTo(aimPoint);
+      const tol = Math.max(0.012, Math.atan2(0.28, dist)) * (def.type === 'shotgun' ? 2.5 : 1.3);
+      const ready = now >= this.reactAt && now >= e.switchEnd;
+      if (ready && ang < tol) {
+        if (def.type === 'knife') { if (dist < 1.8) inp.fire = true; }
+        else if (def.auto) {
+          if (now >= this.pauseUntil) {
+            if (e.spray < this.burstLen) inp.fire = true;
+            else {
+              this.pauseUntil = now + (dist > 22 ? rand(0.3, 0.5) : dist > 10 ? rand(0.18, 0.3) : 0.05);
+              this.burstLen = dist > 22 ? Math.round(rand(2, 4)) : dist > 10 ? Math.round(rand(4, 8)) : 30;
+            }
+          }
+        } else {
+          this.semiToggle = !this.semiToggle;
+          const wait = def.type === 'sniper' ? Math.hypot(e.vel.x, e.vel.z) < 1.2 : true;
+          inp.fire = this.semiToggle && wait && (def.type !== 'pistol' || dist < 12 || e.spray < 2 || now - e.lastShot > 0.3);
+        }
+      }
+      // Bewegung im Kampf
+      inp.f = 0; inp.s = 0; moving = false;
+      if (def.type === 'knife' || (def.type === 'shotgun' && dist > 7)) {
+        this.moveToward(t.pos); moving = true;
+      } else if (def.type === 'sniper' || (def.type === 'rifle' || def.type === 'mg') && dist > 18 && this.sk !== DIFFICULTY.leicht) {
+        if (dist > 25 && now < this.crouchUntil) inp.crouch = true;
+        else if (dist > 25 && Math.random() < 0.01) this.crouchUntil = now + rand(1, 3);
+      } else {
+        if (now > this.strafeUntil) { this.strafeDir = Math.random() < 0.5 ? -1 : 1; this.strafeUntil = now + rand(0.3, 0.8); }
+        inp.s = this.strafeDir;
+        if (this.sk === DIFFICULTY.leicht) inp.f = 0.5;
+        inp.crouch = false;
+      }
+    } else {
+      inp.crouch = false;
+      // Kein sichtbares Ziel
+      if (this.throwPlan) {
+        aimPoint = this.updateThrow();
+      } else if (now < this.lookUntil && this.lookAt) {
+        aimPoint = this.lookAt;
+      }
+      // Nachladen in Ruhe
+      const gun = e.curGun();
+      if (gun && gun.mag < gun.def.mag * 0.4 && gun.reserve > 0 && !e.reloadEnd && now - this.lastSeenTime > 2) inp.reload = true;
+      if (e.cur === 'knife' && e.bestSlot() !== 'knife' && !this.throwPlan) e.select(e.bestSlot());
+      this.objective(dt);
+      if (!aimPoint) aimPoint = this.idleLook();
+    }
+
+    if (blind) { inp.f = Math.sin(now * 3) > 0 ? -0.5 : 0.3; inp.s = Math.sin(now * 2) > 0 ? 1 : -1; inp.fire = this.target && Math.random() < 0.1; }
+
+    // --------- Zielen ---------
+    if (aimPoint) this.turnTo(aimPoint, dt);
+    if (moving) this.avoidTeammates();
+  }
+
+  angleTo(p) {
+    const e = this.e;
+    const eye = e.eye(tmp);
+    const dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
+    const wantYaw = Math.atan2(-dx, -dz), wantPitch = Math.atan2(dy, Math.hypot(dx, dz));
+    const dy1 = wrap(wantYaw - (e.yaw + e.punchY)), dp1 = wantPitch - (e.pitch + e.punchP);
+    return Math.hypot(dy1, dp1);
+  }
+  turnTo(p, dt) {
+    const e = this.e;
+    const eye = e.eye(tmp);
+    const dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
+    let wantYaw = Math.atan2(-dx, -dz), wantPitch = Math.atan2(dy, Math.hypot(dx, dz));
+    // Rückstoßkompensation
+    wantYaw -= e.punchY * this.sk.comp; wantPitch -= e.punchP * this.sk.comp;
+    const dyaw = wrap(wantYaw - e.yaw), dp = wantPitch - e.pitch;
+    const k = Math.min(1, dt * this.sk.turn);
+    const maxStep = dt * 14;
+    e.yaw = wrap(e.yaw + Math.max(-maxStep, Math.min(maxStep, dyaw * k)));
+    e.pitch = Math.max(-1.45, Math.min(1.45, e.pitch + Math.max(-maxStep, Math.min(maxStep, dp * k))));
+  }
+
+  idleLook() {
+    const e = this.e, now = this.g.now;
+    if (this.hold && this.holdReached) {
+      const l = this.hold.look;
+      if (now > this.glanceAt) { this.glanceYaw = rand(-0.5, 0.5); this.glanceAt = now + rand(1.5, 4); }
+      const base = new THREE.Vector3(l.x, 1.5, l.z);
+      const eye = e.eye(new THREE.Vector3());
+      const dir = base.sub(eye); dir.y = 0;
+      dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.glanceYaw * 0.6);
+      return eye.add(dir).setY(1.5 + e.pos.y * 0.5);
+    }
+    if (this.path && this.pathIdx < this.path.length) {
+      const n = this.path[Math.min(this.pathIdx + 1, this.path.length - 1)];
+      const n0 = this.path[this.pathIdx];
+      const p = Math.hypot(n0.x - e.pos.x, n0.z - e.pos.z) < 3 ? n : n0;
+      return new THREE.Vector3(p.x, e.pos.y + 1.55, p.z);
+    }
+    return null;
+  }
+
+  // ---------- Wahrnehmung & Entscheidungen ----------
+  think() {
+    const e = this.e, g = this.g, now = g.now;
+    // Sichtbare Gegner
+    let best = null, bestD = Infinity;
+    for (const o of g.entities) {
+      if (!o.alive || o.team === e.team) continue;
+      if (!g.canSee(e, o, this.sk.fov)) continue;
+      const d = e.pos.distanceTo(o.pos);
+      if (d < bestD) { best = o; bestD = d; }
+    }
+    if (best) {
+      g.spotted.set(best.id, now);
+      if (best !== this.target || !this.targetVisible) {
+        if (best !== this.target || now - this.lastSeenTime > 1.2) {
+          this.reactAt = now + this.sk.reaction * rand(0.75, 1.35) + Math.min(0.3, bestD / 150);
+          this.spotTime = now;
+          this.aimHead = Math.random() < this.sk.head;
+          const er = this.sk.error;
+          this.aimErr.set(rand(-er, er), rand(-er * 0.6, er * 0.6), rand(-er, er));
+          this.burstLen = bestD > 22 ? 3 : bestD > 10 ? 6 : 30;
+        }
+      }
+      this.target = best; this.targetVisible = true;
+      this.lastSeen = best.pos.clone(); this.lastSeenTime = now;
+      this.throwPlan = null;
+    } else {
+      this.targetVisible = false;
+      if (this.target && (!this.target.alive || now - this.lastSeenTime > 2.5)) this.target = null;
+      if (this.target && this.lastSeen && now - this.lastSeenTime < 0.6) {
+        this.lookAt = this.lastSeen.clone().setY(this.lastSeen.y + 1.5); this.lookUntil = now + 1.5;
+      }
+      // Granate auf zuletzt gesehene Position
+      if (!this.throwPlan && this.lastSeen && now - this.lastSeenTime > 0.8 && now - this.lastSeenTime < 4 && Math.random() < 0.08) {
+        const d = e.pos.distanceTo(this.lastSeen);
+        const type = e.nades.he > 0 ? 'he' : e.nades.flash > 0 && d > 8 ? 'flash' : null;
+        if (type && d > 6 && d < 28) this.throwPlan = { type, target: this.lastSeen.clone(), until: now + 2.5 };
+      }
+    }
+    // Feststecken?
+    if (now > this.stuckCheck) {
+      const moved = Math.hypot(e.pos.x - this.stuckPos.x, e.pos.z - this.stuckPos.z);
+      if (this.wantsMove && moved < 0.35 && !e.frozen) {
+        this.unstickUntil = now + 0.6; this.strafeDir = Math.random() < 0.5 ? -1 : 1;
+        this.path = null;
+        if (Math.random() < 0.5) e.input.jump = true;
+      }
+      this.stuckPos.copy(e.pos); this.stuckCheck = now + 1.0;
+    }
+  }
+
+  updateThrow() {
+    const e = this.e, now = this.g.now, p = this.throwPlan;
+    if (now > p.until || e.nades[p.type] <= 0) { this.throwPlan = null; return null; }
+    if (e.cur !== p.type) { e.select(p.type); return p.target; }
+    const eye = e.eye(new THREE.Vector3());
+    const dx = p.target.x - eye.x, dz = p.target.z - eye.z;
+    const d = Math.hypot(dx, dz);
+    const v = 18, gr = 11;
+    const th = 0.5 * Math.asin(Math.min(1, (d * gr) / (v * v))) + 0.05;
+    const aim = new THREE.Vector3(p.target.x, eye.y + Math.tan(th) * d, p.target.z);
+    if (now >= e.switchEnd && this.angleTo(aim) < 0.05 && !e.pendingThrow) {
+      e.input.fire = true;
+      this.throwPlan = null;
+    }
+    return aim;
+  }
+
+  objective() {
+    const e = this.e, g = this.g, now = g.now;
+    const inp = e.input;
+    this.wantsMove = false;
+    if (e.frozen || now < this.startDelay) { inp.f = 0; inp.s = 0; return; }
+    const bomb = g.bomb;
+    let goal = null;
+    let stopDist = 0.5;
+    if (e.team === 'T') {
+      if (bomb.state === 'planted') {
+        if (!this.hold || this.hold.site !== bomb.site) this.pickHold(T_HOLDS[bomb.site], bomb.site);
+        goal = this.hold.pos;
+      } else if (e.hasBomb) {
+        const site = SITES[this.site || 'A'];
+        if (this.waypoints.length) goal = this.waypoints[0];
+        else {
+          goal = site.plant;
+          const d = Math.hypot(e.pos.x - site.plant.x, e.pos.z - site.plant.z);
+          if (d < 1.2 && siteAt(e.pos.x, e.pos.z)) {
+            inp.f = 0; inp.s = 0; inp.use = true; inp.crouch = true; return;
+          }
+        }
+      } else if (bomb.state === 'dropped' && g.bombFetcher === e) {
+        goal = bomb.pos; stopDist = 0.2;
+      } else {
+        if (this.waypoints.length) goal = this.waypoints[0];
+        else {
+          if (!this.hold) this.pickHold(T_HOLDS[this.site || 'A'], this.site);
+          goal = this.hold.pos;
+        }
+      }
+    } else {
+      if (bomb.state === 'planted') {
+        const d = Math.hypot(e.pos.x - bomb.pos.x, e.pos.z - bomb.pos.z);
+        if (g.defuserBot === e || !g.defuserBot) {
+          g.defuserBot = e;
+          goal = bomb.pos; stopDist = 0.4;
+          if (d < 1.1) { inp.f = 0; inp.s = 0; inp.use = true; inp.crouch = true; return; }
+        } else {
+          if (!this.hold || this.hold.site !== bomb.site) this.pickHold(CT_HOLDS[bomb.site], bomb.site);
+          goal = this.hold.pos;
+        }
+      } else if (bomb.state === 'dropped' && this.heardBombSite) {
+        goal = bomb.pos;
+      } else {
+        if (!this.hold) this.pickHold(CT_HOLDS[this.site || 'A'], this.site);
+        goal = this.hold.pos;
+      }
+    }
+    // Spätphase: Ts stürmen den Platz
+    if (e.team === 'T' && bomb.state !== 'planted' && g.roundTimeLeft() < 35 && this.waypoints.length > 1) this.waypoints = this.waypoints.slice(-1);
+
+    if (!goal) { inp.f = 0; inp.s = 0; return; }
+    const d = Math.hypot(e.pos.x - goal.x, e.pos.z - goal.z);
+    if (this.waypoints.length && goal === this.waypoints[0] && d < 2.2) { this.waypoints.shift(); this.path = null; return; }
+    if (this.hold && goal === this.hold.pos) {
+      if (d < 0.6) this.holdReached = true;
+      if (this.holdReached && d < 1.5) { inp.f = 0; inp.s = 0; inp.walk = true; return; }
+    }
+    if (d < stopDist) { inp.f = 0; inp.s = 0; return; }
+    this.wantsMove = true;
+    this.navigate(goal);
+  }
+
+  pickHold(list, site) {
+    const mates = this.g.entities.filter((o) => o !== this.e && o.isBot && o.alive && o.team === this.e.team && o.brain.hold);
+    const used = new Set(mates.map((o) => o.brain.hold.pos));
+    let options = list.filter((h) => !used.has(h[0]));
+    if (!options.length) options = list;
+    const h = options[Math.floor(Math.random() * options.length)];
+    this.hold = { pos: h[0], look: h[1], site };
+    this.holdReached = false;
+    this.path = null;
+  }
+
+  navigate(goal) {
+    const e = this.e, now = this.g.now;
+    if (!this.path || !this.pathGoal || Math.hypot(this.pathGoal.x - goal.x, this.pathGoal.z - goal.z) > 0.5 || now > this.repathAt) {
+      this.path = findPath(e.pos.x, e.pos.z, goal.x, goal.z) || [goal];
+      this.pathIdx = 0; this.pathGoal = { x: goal.x, z: goal.z }; this.repathAt = now + 4;
+    }
+    let n = this.path[this.pathIdx];
+    while (n && Math.hypot(n.x - e.pos.x, n.z - e.pos.z) < 0.7 && this.pathIdx < this.path.length - 1) n = this.path[++this.pathIdx];
+    if (!n) return;
+    this.moveToward(n);
+  }
+
+  moveToward(p) {
+    const e = this.e, inp = e.input;
+    let dx = p.x - e.pos.x, dz = p.z - e.pos.z;
+    const l = Math.hypot(dx, dz) || 1;
+    dx /= l; dz /= l;
+    if (this.g.now < this.unstickUntil) { const t = dx; dx = dx * 0.3 - dz * this.strafeDir; dz = dz * 0.3 + t * this.strafeDir; }
+    this.moveDir = { x: dx, z: dz };
+    const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw);
+    const rx = Math.cos(e.yaw), rz = -Math.sin(e.yaw);
+    inp.f = dx * fx + dz * fz; inp.s = dx * rx + dz * rz;
+  }
+
+  avoidTeammates() {
+    const e = this.e, inp = e.input;
+    for (const o of this.g.entities) {
+      if (o === e || !o.alive) continue;
+      const dx = e.pos.x - o.pos.x, dz = e.pos.z - o.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 1.1 && d > 0.001) {
+        const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw);
+        const rx = Math.cos(e.yaw), rz = -Math.sin(e.yaw);
+        const k = (1.1 - d) * 1.5;
+        inp.f += ((dx / d) * fx + (dz / d) * fz) * k;
+        inp.s += ((dx / d) * rx + (dz / d) * rz) * k;
+      }
+    }
+  }
+}
+
+export { lineOfSight, CELL };

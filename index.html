@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandsturm – Taktik-Shooter</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: "Trebuchet MS", "Segoe UI", Arial, sans-serif; color: #f0e6d0; user-select: none; }
+  canvas#view { display: block; width: 100vw; height: 100vh; }
+  .hidden { display: none !important; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  .panel { background: rgba(20, 16, 10, 0.55); border: 1px solid rgba(255, 220, 150, 0.18); border-radius: 6px; }
+  .big { font-size: 34px; font-weight: bold; letter-spacing: 1px; text-shadow: 0 2px 3px #000; }
+  #hp, #armor { position: absolute; bottom: 18px; padding: 6px 14px; display: flex; align-items: center; gap: 10px; }
+  #hp { left: 18px; } #armor { left: 170px; }
+  .icon { font-size: 22px; opacity: 0.85; }
+  #ammo { position: absolute; bottom: 18px; right: 18px; padding: 6px 16px; text-align: right; min-width: 170px; }
+  #ammo .wname { font-size: 13px; opacity: 0.8; } #ammo .res { font-size: 20px; opacity: 0.8; }
+  #money { position: absolute; bottom: 92px; right: 18px; padding: 4px 14px; color: #8fdc6e; }
+  #money .delta { font-size: 18px; margin-left: 8px; }
+  #timer { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); padding: 6px 18px; }
+  #timer.bomb { color: #ff5a3c; }
+  #score { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 4px 12px; font-weight: bold; }
+  #score .t { color: #e8b04a; font-size: 26px; } #score .ct { color: #6fa8e8; font-size: 26px; }
+  #score .alive { font-size: 13px; opacity: 0.8; padding: 0 6px; }
+  #score .rnd { font-size: 12px; opacity: 0.7; padding: 0 8px; }
+  #killfeed { position: absolute; top: 10px; right: 14px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+  #killfeed div { background: rgba(10, 8, 5, 0.6); padding: 3px 10px; border-radius: 4px; font-size: 14px; }
+  #killfeed .me { border: 1px solid #d33; }
+  .tc { color: #e8b04a; } .ctc { color: #6fa8e8; }
+  #radar { position: absolute; top: 12px; left: 12px; border-radius: 50%; border: 2px solid rgba(255, 220, 150, 0.35); background: rgba(10, 10, 8, 0.55); }
+  #radarlabel { position: absolute; top: 196px; left: 12px; width: 180px; text-align: center; font-size: 12px; opacity: 0.8; }
+  #cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+  #cross div { position: absolute; background: #6eff6e; box-shadow: 0 0 1px #000; }
+  #center { position: absolute; top: 24%; width: 100%; text-align: center; font-size: 34px; font-weight: bold; text-shadow: 0 2px 6px #000; }
+  #notice { position: absolute; bottom: 130px; width: 100%; text-align: center; font-size: 17px; text-shadow: 0 1px 3px #000; }
+  #targetname { position: absolute; top: 56%; width: 100%; text-align: center; font-size: 15px; text-shadow: 0 1px 3px #000; }
+  #progress { position: absolute; top: 62%; left: 50%; transform: translateX(-50%); width: 300px; height: 14px; padding: 2px; }
+  #progress .bar { height: 100%; background: #e8b04a; width: 0; border-radius: 3px; }
+  #progresslabel { position: absolute; top: calc(62% - 24px); width: 100%; text-align: center; font-size: 15px; text-shadow: 0 1px 3px #000; }
+  #bombicon { position: absolute; bottom: 150px; left: 22px; font-size: 15px; padding: 4px 10px; color: #ff9a5a; }
+  #buyicon { position: absolute; bottom: 150px; right: 22px; font-size: 14px; padding: 4px 10px; color: #8fdc6e; }
+  #scope { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle at center, transparent 0, transparent 37vh, #000 37.3vh); }
+  #scope::before, #scope::after { content: ""; position: absolute; background: #000; }
+  #scope::before { left: 0; right: 0; top: 50%; height: 1px; } #scope::after { top: 0; bottom: 0; left: 50%; width: 1px; }
+  #blind { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle at center, transparent 40%, rgba(200, 0, 0, 0.55) 100%); }
+  #hitdir { position: fixed; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+  #hitdir div { position: absolute; left: -30px; top: -150px; width: 60px; height: 22px; background: radial-gradient(ellipse at center, rgba(255, 40, 30, 0.85), transparent 70%); transform-origin: 30px 150px; opacity: 0; }
+  #spec { position: absolute; bottom: 70px; width: 100%; text-align: center; font-size: 18px; text-shadow: 0 1px 3px #000; }
+  /* Kaufmenü */
+  #buy { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 760px; max-width: 96vw; background: rgba(18, 14, 9, 0.93); border: 1px solid rgba(255, 220, 150, 0.3); border-radius: 8px; display: flex; pointer-events: auto; }
+  #buy .cats { width: 230px; border-right: 1px solid rgba(255, 220, 150, 0.2); padding: 12px; }
+  #buy .items { flex: 1; padding: 12px; min-height: 360px; }
+  #buy h2 { margin: 0 0 10px; font-size: 18px; color: #e8b04a; }
+  #buy .row { display: flex; justify-content: space-between; padding: 7px 10px; margin: 3px 0; border-radius: 4px; cursor: pointer; background: rgba(255, 255, 255, 0.04); }
+  #buy .row:hover { background: rgba(232, 176, 74, 0.25); }
+  #buy .row.sel { background: rgba(232, 176, 74, 0.35); }
+  #buy .row.off { opacity: 0.35; cursor: default; }
+  #buy .key { color: #e8b04a; margin-right: 8px; font-weight: bold; }
+  #buy .price { color: #8fdc6e; }
+  #buy .stats { font-size: 12px; opacity: 0.75; margin-top: 10px; line-height: 1.5; }
+  #buy .foot { font-size: 12px; opacity: 0.7; margin-top: 14px; }
+  /* Punkteliste */
+  #board { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 820px; max-width: 96vw; background: rgba(14, 12, 8, 0.9); border-radius: 8px; padding: 14px 18px; border: 1px solid rgba(255, 220, 150, 0.25); }
+  #board table { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 12px; }
+  #board th { text-align: left; font-size: 12px; opacity: 0.7; padding: 3px 6px; }
+  #board td { padding: 3px 6px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+  #board tr.dead td { opacity: 0.45; } #board tr.me td { background: rgba(255, 255, 255, 0.07); }
+  #board h3 { margin: 6px 0; }
+  /* Menüs */
+  .screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(60, 40, 15, 0.75), rgba(0, 0, 0, 0.92)); z-index: 10; }
+  .card { background: rgba(24, 18, 10, 0.92); border: 1px solid rgba(255, 220, 150, 0.3); border-radius: 10px; padding: 26px 34px; width: 640px; max-width: 94vw; }
+  .card h1 { margin: 0; font-size: 46px; letter-spacing: 6px; color: #e8b04a; text-shadow: 0 3px 0 #5a3a10; }
+  .card .sub { opacity: 0.75; margin-bottom: 18px; }
+  .opt { margin: 12px 0; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .opt label { width: 150px; opacity: 0.85; }
+  .seg button, .btn { background: rgba(255, 255, 255, 0.07); color: #f0e6d0; border: 1px solid rgba(255, 220, 150, 0.3); padding: 7px 14px; border-radius: 5px; cursor: pointer; font: inherit; }
+  .seg button.on { background: #e8b04a; color: #1b1308; font-weight: bold; }
+  .btn.primary { background: #e8b04a; color: #1b1308; font-weight: bold; font-size: 20px; padding: 10px 30px; margin-top: 10px; }
+  .keys { font-size: 12.5px; opacity: 0.75; line-height: 1.6; margin-top: 16px; columns: 2; }
+  .keys b { color: #e8b04a; }
+  input[type=range] { width: 200px; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="scope" class="hidden"></div>
+  <canvas id="radar" width="180" height="180"></canvas>
+  <div id="radarlabel"></div>
+  <div id="cross"><div id="c1"></div><div id="c2"></div><div id="c3"></div><div id="c4"></div></div>
+  <div id="score" class="panel"><span class="alive tc" id="aliveT">5</span><span class="t" id="scoreT">0</span><span class="rnd" id="round">Runde 1</span><span class="ct" id="scoreCT">0</span><span class="alive ctc" id="aliveCT">5</span></div>
+  <div id="killfeed"></div>
+  <div id="hp" class="panel"><span class="icon">✚</span><span class="big" id="hpv">100</span></div>
+  <div id="armor" class="panel"><span class="icon" id="armicon">⛉</span><span class="big" id="armv">0</span></div>
+  <div id="timer" class="panel big">1:55</div>
+  <div id="money" class="panel big">$800<span class="delta" id="mdelta"></span></div>
+  <div id="ammo" class="panel"><div class="wname" id="wname"></div><span class="big" id="mag">12</span> <span class="res" id="res">/ 100</span></div>
+  <div id="bombicon" class="panel hidden">💣 Bombe</div>
+  <div id="buyicon" class="panel hidden">🛒 Kaufzone [B]</div>
+  <div id="center"></div>
+  <div id="notice"></div>
+  <div id="targetname"></div>
+  <div id="progresslabel"></div>
+  <div id="progress" class="panel hidden"><div class="bar"></div></div>
+  <div id="spec"></div>
+  <div id="hitdir"><div></div></div>
+  <div id="hurt"></div>
+  <div id="blind"></div>
+</div>
+
+<div id="buy" class="hidden"></div>
+<div id="board" class="hidden"></div>
+
+<div id="menu" class="screen">
+  <div class="card">
+    <h1>SANDSTURM</h1>
+    <div class="sub">Taktik-Shooter · Karte „Oase“ · Angreifer gegen Verteidiger mit Bots</div>
+    <div class="opt"><label>Team</label><div class="seg" id="optTeam"><button data-v="T">Terroristen</button><button data-v="CT">Antiterror</button><button data-v="auto" class="on">Automatisch</button></div></div>
+    <div class="opt"><label>Spieler pro Team</label><div class="seg" id="optSize"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5" class="on">5</button></div></div>
+    <div class="opt"><label>Bot-Schwierigkeit</label><div class="seg" id="optDiff"><button data-v="leicht">Leicht</button><button data-v="normal" class="on">Normal</button><button data-v="schwer">Schwer</button></div></div>
+    <div class="opt"><label>Mausempfindlichkeit</label><input type="range" id="optSens" min="0.3" max="4" step="0.05" value="1.4"><span id="sensv">1.40</span></div>
+    <div class="opt"><label>Lautstärke</label><input type="range" id="optVol" min="0" max="1" step="0.05" value="0.6"></div>
+    <div class="opt"><label>Grafik</label><div class="seg" id="optGfx"><button data-v="low">Schnell</button><button data-v="high" class="on">Schön</button></div></div>
+    <button class="btn primary" id="startBtn">Spiel starten</button>
+    <div class="keys">
+      <div><b>WASD</b> Bewegen · <b>Maus</b> Zielen</div>
+      <div><b>Linksklick</b> Schießen</div>
+      <div><b>Rechtsklick</b> Zoom / Schalldämpfer / Feuerstoß</div>
+      <div><b>Leertaste</b> Springen · <b>C / Strg</b> Ducken</div>
+      <div><b>Shift</b> Gehen (leise)</div>
+      <div><b>R</b> Nachladen · <b>G</b> Waffe fallen lassen</div>
+      <div><b>1–5</b> Waffen · <b>Q</b> letzte Waffe · <b>Mausrad</b></div>
+      <div><b>E</b> Bombe legen/entschärfen, aufheben</div>
+      <div><b>B</b> Kaufmenü · <b>Tab</b> Punkteliste</div>
+      <div><b>Esc</b> Pause</div>
+    </div>
+  </div>
+</div>
+
+<div id="pause" class="screen hidden">
+  <div class="card" style="text-align:center">
+    <h1 style="font-size:36px">PAUSE</h1>
+    <p>Klicke, um weiterzuspielen.</p>
+    <button class="btn primary" id="resumeBtn">Weiter</button>
+    <button class="btn" id="quitBtn" style="margin-left:10px">Hauptmenü</button>
+  </div>
+</div>
+
+<div id="gameover" class="screen hidden">
+  <div class="card" style="text-align:center">
+    <h1 id="goTitle" style="font-size:36px"></h1>
+    <p id="goText"></p>
+    <button class="btn primary" id="againBtn">Nochmal spielen</button>
+  </div>
+</div>
+
+<script src="dist/game.js"></script>
+</body>
+</html>
