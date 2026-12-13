@@ -1,6 +1,7 @@
 // Einstieg: Menü, Eingabe, Spielschleife.
 import { Game } from './game.js';
 import { Sound } from './audio.js';
+import { preload } from './textures.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
@@ -37,11 +38,26 @@ function requestLock() {
   } catch { try { canvas.requestPointerLock(); } catch { /* egal */ } }
 }
 
-function startGame() {
+let texturesReady = false;
+let starting = false;
+async function startGame() {
+  if (starting) return;
+  starting = true;
   localStorage.setItem('sandsturm-opts', JSON.stringify(opts));
   Sound.init(); Sound.setVolume(opts.volume);
-  if (game) game.dispose();
-  game = new Game(canvas, opts);
+  if (game) { game.dispose(); game.hud.show(false); game = null; }
+  const load = $('loading');
+  if (!texturesReady) {
+    load.classList.remove('hidden');
+    await preload((f) => { $('loadbar').style.width = Math.round(f * 100) + '%'; $('loadtxt').textContent = 'Texturen werden erzeugt … ' + Math.round(f * 100) + ' %'; });
+    texturesReady = true;
+  }
+  $('loadtxt').textContent = 'Karte wird gebaut …';
+  load.classList.remove('hidden');
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    game = new Game(canvas, opts);
+  } finally { load.classList.add('hidden'); starting = false; }
   window.__game = game;
   game.onRequestLock = requestLock;
   game.onGameOver = (title, text) => {

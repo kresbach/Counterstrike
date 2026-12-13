@@ -19,6 +19,10 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
 - Bots mit drei Schwierigkeitsstufen: Routenplanung (A*), Teamtaktik (Plätze halten, Rotieren, Bombe holen), Gehör, Granaten
 - Radar, Killfeed, Punkteliste (Tab), Zuschauermodus nach dem Tod, Seitenwechsel nach 15 Runden, Sieg mit 16 Runden
 - Alle Grafiken und Sounds werden prozedural erzeugt (keine externen Assets)
+- PBR-Grafik: prozedurale Texturen mit Normal-Maps, Himmel mit Wolken, Umgebungsreflexionen, weiche Schatten, Bloom, SMAA, auf „Ultra“ zusätzlich Umgebungsverdeckung (GTAO) und MSAA
+- Figuren mit Gelenkskelett und IK: Terroristen (Sturmhaube oder Kufiya, Tarnhose, Brustgeschirr) und Polizei-SEK (Helm mit Gehörschutz, Schutzbrille, Plattenträger mit „POLIZEI“-Aufnähern, Knieschoner)
+- Detaillierte Waffenmodelle mit beweglichen Teilen (Magazin, Spannhebel, Pumpe, Kammerstängel), Ego-Ansicht mit Händen, Hülsenauswurf und Nachladeanimationen
+- Grafikstufen: Schnell / Schön / Ultra
 
 ## Steuerung
 
@@ -40,4 +44,4 @@ npm run dev     # baut bei Änderungen neu
 ```
 
 Quellcode in `src/` (Three.js + esbuild): `map.js` (Karte, Raycast, Wegfindung), `weapons.js`, `entity.js` (Bewegung/Waffen),
-`bot.js` (KI), `game.js` (Runden, Treffer, Bombe), `hud.js`, `models.js`, `world.js`, `effects.js`, `audio.js`.
+`bot.js` (KI), `game.js` (Runden, Treffer, Bombe), `hud.js`, `world.js` (Karte), `textures.js` (Texturen), `env.js` (Himmel, Licht, Nachbearbeitung), `characters.js` (Figuren), `guns.js` (Waffen & Ego-Ansicht), `effects.js`, `audio.js`.

@@ -1,176 +1,659 @@
-// Prozedurale Texturen (Canvas), damit das Spiel ohne externe Assets läuft.
+// Prozedurale PBR-Texturen (Farbe + Normal-Map), komplett zur Laufzeit erzeugt.
 import * as THREE from 'three';
 
-function cv(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
-function rnd(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
-
-function grain(ctx, w, h, amt, r) {
-  const img = ctx.getImageData(0, 0, w, h);
-  const d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const n = (r() - 0.5) * amt;
-    d[i] += n; d[i + 1] += n; d[i + 2] += n;
-  }
-  ctx.putImageData(img, 0, 0);
+// ---------------- Rauschen ----------------
+function hash2(x, y, s) {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
 }
-function toTex(c, rep = true) {
-  const t = new THREE.CanvasTexture(c);
-  if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+function vnoise(x, y, p, s) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const x0 = ((xi % p) + p) % p, y0 = ((yi % p) + p) % p, x1 = (x0 + 1) % p, y1 = (y0 + 1) % p;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash2(x0, y0, s), b = hash2(x1, y0, s), c = hash2(x0, y1, s), d = hash2(x1, y1, s);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+export function fbm(u, v, freq, oct, s, gain = 0.5) {
+  let sum = 0, amp = 1, norm = 0, f = freq;
+  for (let i = 0; i < oct; i++) { sum += amp * vnoise(u * f, v * f, f, s + i * 31); norm += amp; amp *= gain; f *= 2; }
+  return sum / norm;
+}
+// Kachelbares Voronoi: liefert F1, F2 und Zellen-ID
+function voronoi(u, v, n, s, out) {
+  const x = u * n, y = v * n;
+  const xi = Math.floor(x), yi = Math.floor(y);
+  let f1 = 9, f2 = 9, id = 0;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const cx = xi + dx, cy = yi + dy;
+    const wx = ((cx % n) + n) % n, wy = ((cy % n) + n) % n;
+    const px = cx + 0.15 + 0.7 * hash2(wx, wy, s), py = cy + 0.15 + 0.7 * hash2(wx, wy, s + 7);
+    const d = Math.hypot(px - x, py - y);
+    if (d < f1) { f2 = f1; f1 = d; id = wy * n + wx; } else if (d < f2) f2 = d;
+  }
+  out.f1 = f1; out.f2 = f2; out.id = id;
+  return out;
+}
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => a + (b - a) * t;
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+
+// ---------------- Bildpuffer ----------------
+class Img {
+  constructor(w, h = w) { this.w = w; this.h = h; this.col = new Float32Array(w * h * 3); this.hgt = new Float32Array(w * h); }
+  each(fn) {
+    const { w, h } = this;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) fn(x, y, x / w, y / h, y * w + x);
+  }
+  set(i, r, g, b, hgt) { this.col[i * 3] = r; this.col[i * 3 + 1] = g; this.col[i * 3 + 2] = b; if (hgt !== undefined) this.hgt[i] = hgt; }
+  // Linie in Höhe & Farbe "einritzen" (für Risse/Kratzer)
+  scratch(x0, y0, steps, depth, dark, s) {
+    let x = x0, y = y0, a = hash2(x0 | 0, y0 | 0, s) * Math.PI * 2;
+    for (let k = 0; k < steps; k++) {
+      a += (hash2(k, s, 3) - 0.5) * 0.9;
+      x += Math.cos(a); y += Math.sin(a);
+      const ix = ((Math.round(x) % this.w) + this.w) % this.w, iy = ((Math.round(y) % this.h) + this.h) % this.h;
+      const i = iy * this.w + ix;
+      this.hgt[i] -= depth;
+      for (let c = 0; c < 3; c++) this.col[i * 3 + c] *= dark;
+    }
+  }
+  colorCanvas() {
+    const c = document.createElement('canvas'); c.width = this.w; c.height = this.h;
+    const g = c.getContext('2d');
+    const img = g.createImageData(this.w, this.h);
+    const d = img.data;
+    for (let i = 0, n = this.w * this.h; i < n; i++) {
+      d[i * 4] = clamp01(this.col[i * 3]) * 255;
+      d[i * 4 + 1] = clamp01(this.col[i * 3 + 1]) * 255;
+      d[i * 4 + 2] = clamp01(this.col[i * 3 + 2]) * 255;
+      d[i * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+  normalCanvas(strength) {
+    const { w, h } = this, H = this.hgt;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    const img = g.createImageData(w, h);
+    const d = img.data;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const xl = (x - 1 + w) % w, xr = (x + 1) % w, yu = (y - 1 + h) % h, yd = (y + 1) % h;
+      const dx = (H[y * w + xr] - H[y * w + xl]) * strength;
+      const dy = (H[yd * w + x] - H[yu * w + x]) * strength;
+      let nx = -dx, ny = dy, nz = 1;
+      const l = Math.hypot(nx, ny, nz);
+      const i = (y * w + x) * 4;
+      d[i] = (nx / l * 0.5 + 0.5) * 255; d[i + 1] = (ny / l * 0.5 + 0.5) * 255; d[i + 2] = (nz / l * 0.5 + 0.5) * 255; d[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+  textures(strength, paint) {
+    const cc = this.colorCanvas();
+    if (paint) paint(cc.getContext('2d'), this.w, this.h);
+    const map = new THREE.CanvasTexture(cc);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const normalMap = new THREE.CanvasTexture(this.normalCanvas(strength));
+    for (const t of [map, normalMap]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ANISO; t.generateMipmaps = true; }
+    return { map, normalMap };
+  }
+}
+let ANISO = 8;
+export function setAnisotropy(a) { ANISO = a; }
+
+const cache = new Map();
+function cached(key, fn) { if (!cache.has(key)) cache.set(key, fn()); return cache.get(key); }
+
+// ================= Bautexturen =================
+export const plaster = (variant = 0) => cached('plaster' + variant, () => {
+  const S = 1024, im = new Img(S);
+  const tints = [[0.86, 0.73, 0.55], [0.84, 0.76, 0.62], [0.80, 0.66, 0.50], [0.88, 0.80, 0.68]];
+  const base = tints[variant % tints.length];
+  const sd = 10 + variant * 100;
+  im.each((x, y, u, v, i) => {
+    const n1 = fbm(u, v, 4, 5, sd), n2 = fbm(u, v, 48, 3, sd + 1), dirt = fbm(u, v, 6, 4, sd + 2);
+    const chip = fbm(u, v, 3, 5, sd + 3, 0.55);
+    let k = (0.84 + 0.26 * n1) * (0.94 + 0.12 * n2);
+    if (dirt > 0.6) k *= 1 - (dirt - 0.6) * 0.9;
+    let r = base[0] * k, g = base[1] * k, b = base[2] * k;
+    let h = 0.62 + 0.1 * n2 + 0.08 * n1;
+    const T = 0.66;
+    if (chip > T - 0.015) {
+      // abgeplatzter Putz: Mauerwerk darunter
+      const bu = u * 8, row = Math.floor(v * 20), bv = v * 20;
+      const off = row % 2 ? 0.5 : 0;
+      const bx = bu + off, fx = bx - Math.floor(bx), fy = bv - row;
+      const mortar = fx < 0.05 || fx > 0.95 || fy < 0.09 || fy > 0.91;
+      const bid = hash2(Math.floor(bx) % 8, row % 20, sd + 4);
+      const t = smooth(T - 0.015, T + 0.01, chip);
+      let br, bg, bb, bh;
+      if (mortar) { br = 0.70; bg = 0.65; bb = 0.56; bh = 0.2; }
+      else { const q = 0.85 + 0.25 * bid + 0.1 * n2; br = 0.70 * q; bg = 0.50 * q; bb = 0.36 * q; bh = 0.33 + 0.05 * n2; }
+      const rim = chip < T + 0.004 ? 0.75 : 1;
+      r = mix(r, br * rim, t); g = mix(g, bg * rim, t); b = mix(b, bb * rim, t); h = mix(h, bh, t);
+    }
+    im.set(i, r, g, b, h);
+  });
+  for (let k = 0; k < 9; k++) im.scratch(hash2(k, 1, sd) * S, hash2(k, 2, sd) * S, 60 + hash2(k, 3, sd) * 200, 0.12, 0.72, sd + k);
+  return im.textures(2.2);
+});
+
+export const stone = () => cached('stone', () => {
+  const S = 512, im = new Img(S);
+  im.each((x, y, u, v, i) => {
+    const row = Math.floor(v * 2), off = row % 2 ? 0.125 : 0;
+    const bx = (u + off) * 4, col = Math.floor(bx) % 4;
+    const fx = bx - Math.floor(bx), fy = v * 2 - row;
+    const e = Math.min(fx, 1 - fx, (fy) * 0.5, (1 - fy) * 0.5);
+    const id = hash2(col, row, 41);
+    const n = fbm(u, v, 16, 4, 42), n2 = fbm(u, v, 64, 2, 43);
+    const q = 0.82 + 0.2 * id + 0.12 * n;
+    let r = 0.78 * q, g = 0.69 * q, b = 0.56 * q;
+    let h = 0.5 + 0.35 * smooth(0, 0.035, e) + 0.08 * n + 0.04 * n2;
+    if (e < 0.012) { r *= 0.55; g *= 0.52; b *= 0.5; h = 0.1; }
+    im.set(i, r, g, b, h);
+  });
+  return im.textures(3);
+});
+
+export const sand = () => cached('sand', () => {
+  const S = 1024, im = new Img(S), vo = {};
+  im.each((x, y, u, v, i) => {
+    const n = fbm(u, v, 4, 5, 60), n2 = fbm(u, v, 64, 3, 61), n3 = fbm(u, v, 12, 3, 62);
+    const rip = Math.sin((v * 22 + u * 4 + n * 3) * Math.PI * 2) * 0.5 + 0.5;
+    let k = 0.86 + 0.2 * n + 0.1 * n2;
+    let r = 0.86 * k, g = 0.72 * k, b = 0.52 * k;
+    if (n3 > 0.6) { const t = (n3 - 0.6) * 1.5; r *= 1 - t * 0.35; g *= 1 - t * 0.38; b *= 1 - t * 0.4; }
+    let h = 0.4 + 0.06 * rip * (1 - n3) + 0.08 * n2;
+    voronoi(u, v, 40, 63, vo);
+    const pr = 0.12 + 0.12 * hash2(vo.id, 1, 64);
+    if (vo.f1 < pr && hash2(vo.id, 2, 64) > 0.55) {
+      const t = 1 - vo.f1 / pr, q = 0.55 + 0.35 * hash2(vo.id, 3, 64);
+      r = mix(r, q * 0.95, 0.85); g = mix(g, q * 0.9, 0.85); b = mix(b, q * 0.82, 0.85);
+      h += 0.35 * Math.sqrt(t);
+    }
+    im.set(i, r, g, b, h);
+  });
+  return im.textures(3.5);
+});
+
+export const cobbles = () => cached('cobbles', () => {
+  const S = 1024, im = new Img(S), vo = {};
+  im.each((x, y, u, v, i) => {
+    voronoi(u, v, 12, 70, vo);
+    const edge = vo.f2 - vo.f1;
+    const id = hash2(vo.id, 5, 71);
+    const n = fbm(u, v, 24, 4, 72), n2 = fbm(u, v, 96, 2, 73);
+    let r, g, b, h;
+    if (edge < 0.07) {
+      const s = fbm(u, v, 40, 2, 74);
+      r = 0.62 + 0.1 * s; g = 0.52 + 0.1 * s; b = 0.38 + 0.08 * s; h = 0.15 + 0.1 * smooth(0.0, 0.07, edge);
+    } else {
+      const q = 0.78 + 0.28 * id + 0.12 * n;
+      const warm = hash2(vo.id, 6, 71);
+      r = (0.70 + warm * 0.1) * q; g = (0.64 + warm * 0.05) * q; b = (0.56 - warm * 0.06) * q;
+      h = 0.35 + 0.5 * smooth(0.07, 0.3, edge) + 0.08 * n + 0.04 * n2;
+      const wear = smooth(0.25, 0.5, edge);
+      r *= 0.94 + 0.1 * wear; g *= 0.94 + 0.1 * wear; b *= 0.94 + 0.1 * wear;
+    }
+    im.set(i, r, g, b, h);
+  });
+  return im.textures(4);
+});
+
+export const flagstones = () => cached('flag', () => {
+  const S = 512, im = new Img(S);
+  im.each((x, y, u, v, i) => {
+    const bx = u * 3, by = v * 3, cx = Math.floor(bx), cy = Math.floor(by);
+    const fx = bx - cx, fy = by - cy;
+    const e = Math.min(fx, 1 - fx, fy, 1 - fy);
+    const id = hash2(cx, cy, 80), n = fbm(u, v, 12, 4, 81), n2 = fbm(u, v, 64, 2, 82);
+    const q = 0.8 + 0.22 * id + 0.12 * n;
+    let r = 0.80 * q, g = 0.74 * q, b = 0.64 * q;
+    let h = 0.5 + 0.3 * smooth(0, 0.04, e) + 0.06 * n + 0.04 * n2;
+    if (e < 0.012) { r *= 0.5; g *= 0.48; b *= 0.45; h = 0.1; }
+    im.set(i, r, g, b, h);
+  });
+  for (let k = 0; k < 6; k++) im.scratch(hash2(k, 9, 83) * S, hash2(k, 8, 83) * S, 80, 0.15, 0.75, 84 + k);
+  return im.textures(3);
+});
+
+export const concrete = () => cached('concrete', () => {
+  const S = 512, im = new Img(S), vo = {};
+  im.each((x, y, u, v, i) => {
+    const n = fbm(u, v, 6, 5, 90), n2 = fbm(u, v, 64, 2, 91), st = fbm(u * 0.5 + 0.1, v, 4, 4, 92);
+    let k = 0.78 + 0.18 * n + 0.08 * n2;
+    if (st > 0.6) k *= 1 - (st - 0.6) * 0.8;
+    let h = 0.5 + 0.08 * n2;
+    voronoi(u, v, 60, 93, vo);
+    if (vo.f1 < 0.08 && hash2(vo.id, 1, 94) > 0.6) { h -= 0.25; k *= 0.8; }
+    im.set(i, 0.62 * k, 0.60 * k, 0.56 * k, h);
+  });
+  return im.textures(2);
+});
+
+export const crateWood = (variant = 0) => cached('crate' + variant, () => {
+  const S = 512, im = new Img(S);
+  const tone = [[0.66, 0.48, 0.29], [0.58, 0.47, 0.33], [0.70, 0.56, 0.36]][variant % 3];
+  im.each((x, y, u, v, i) => {
+    const border = 0.1;
+    const inB = u < border || u > 1 - border || v < border || v > 1 - border;
+    // Diagonalstrebe
+    const diag = Math.abs((u - v)) < 0.07 && !inB;
+    let plank, gu, gv, sd;
+    if (inB) { plank = u < border || u > 1 - border ? Math.floor(u * 10) + 20 : Math.floor(v * 10) + 40; gu = u < border || u > 1 - border ? u : v; gv = u < border || u > 1 - border ? v : u; sd = 1; }
+    else if (diag) { plank = 99; gu = (u - v); gv = u + v; sd = 2; }
+    else { plank = Math.floor(v * 6); gu = v; gv = u; sd = 3; }
+    const id = hash2(plank, 1, 100 + variant);
+    const grain = fbm(gv * 0.5, gu * 6 + id * 3, 6, 4, 101 + sd) * 0.6 + 0.4 * Math.sin((gu * 60 + fbm(gv, gu, 8, 3, 102) * 6) * Math.PI) * 0.5;
+    const q = 0.8 + 0.25 * id + 0.25 * grain;
+    let r = tone[0] * q, g = tone[1] * q, b = tone[2] * q;
+    let h = 0.55 + 0.1 * grain;
+    if (inB || diag) h += 0.25;
+    // Fugen zwischen Brettern
+    const pv = v * 6 - Math.floor(v * 6);
+    if (!inB && !diag && (pv < 0.03 || pv > 0.97)) { r *= 0.4; g *= 0.38; b *= 0.35; h = 0.2; }
+    // Ränder des Rahmens
+    const be = Math.min(Math.abs(u - border), Math.abs(u - 1 + border), Math.abs(v - border), Math.abs(v - 1 + border));
+    if (be < 0.006) { r *= 0.5; g *= 0.48; b *= 0.45; h -= 0.2; }
+    // Metallecken
+    const cu = Math.min(u, 1 - u), cv = Math.min(v, 1 - v);
+    if (cu + cv < 0.13) {
+      const m = 0.33 + 0.12 * fbm(u, v, 32, 2, 103);
+      r = m; g = m * 0.97; b = m * 0.95; h = 0.95;
+      const bolt = Math.hypot(cu - 0.035, cv - 0.035) < 0.012;
+      if (bolt) { r = g = b = 0.55; h = 1.1; }
+    }
+    // Nägel
+    if (inB && hash2(Math.floor(u * 40), Math.floor(v * 40), 104) > 0.985) { r = g = b = 0.25; h = 0.95; }
+    im.set(i, r, g, b, h);
+  });
+  return im.textures(3, (g, w, h) => {
+    g.save(); g.globalAlpha = 0.55; g.fillStyle = '#2a1c10';
+    g.font = `bold ${w * 0.09}px Impact, Arial Black, sans-serif`; g.textAlign = 'center';
+    g.fillText(['HANDLE WITH CARE', 'NR. 47-2B', '▲ OBEN ▲'][variant % 3], w / 2, h * 0.38);
+    g.restore();
+  });
+});
+
+export const doorWood = () => cached('doorwood', () => {
+  const S = 512, im = new Img(S);
+  im.each((x, y, u, v, i) => {
+    const plank = Math.floor(u * 7), pu = u * 7 - plank;
+    const id = hash2(plank, 3, 110);
+    const grain = fbm(u * 7, v * 0.6, 4, 4, 111);
+    const wq = 0.75 + 0.3 * id + 0.25 * grain;
+    let r = 0.55 * wq, g = 0.38 * wq, b = 0.22 * wq;
+    const paint = fbm(u, v, 5, 5, 112);
+    let h = 0.5 + 0.08 * grain;
+    const chip = paint + 0.12 * (fbm(u, v, 24, 2, 114) - 0.5);
+    if (chip < 0.66) { const p = 0.9 + 0.15 * fbm(u, v, 30, 2, 113); r = 0.2 * p; g = 0.38 * p; b = 0.42 * p; h += 0.08; } else { r = r * 0.6 + 0.12; g = g * 0.6 + 0.1; b = b * 0.6 + 0.09; }
+    if (pu < 0.04 || pu > 0.96) { r *= 0.35; g *= 0.35; b *= 0.35; h = 0.15; }
+    // Querriegel
+    if ((v > 0.12 && v < 0.2) || (v > 0.8 && v < 0.88)) { h += 0.2; r *= 0.9; g *= 0.9; b *= 0.9; }
+    im.set(i, r, g, b, h);
+  });
+  return im.textures(3);
+});
+
+export const paintedMetal = (hex) => cached('metal' + hex, () => {
+  const S = 256, im = new Img(S);
+  const c = new THREE.Color(hex);
+  im.each((x, y, u, v, i) => {
+    const n = fbm(u, v, 8, 4, 120), rust = fbm(u, v, 6, 5, 121), sc = fbm(u * 0.2, v * 3, 8, 3, 122);
+    let r = c.r * (0.9 + 0.15 * n), g = c.g * (0.9 + 0.15 * n), b = c.b * (0.9 + 0.15 * n);
+    let h = 0.5 + 0.03 * n;
+    if (rust > 0.62) { const t = smooth(0.62, 0.72, rust); r = mix(r, 0.45 + 0.1 * n, t); g = mix(g, 0.25, t); b = mix(b, 0.12, t); h -= 0.08 * t; }
+    if (sc > 0.7) { r = mix(r, 0.5, 0.5); g = mix(g, 0.5, 0.5); b = mix(b, 0.5, 0.5); }
+    im.set(i, r, g, b, h);
+  });
+  for (let k = 0; k < 20; k++) im.scratch(hash2(k, 4, 123) * S, hash2(k, 5, 123) * S, 30, 0.1, 1.3, 124 + k);
+  return im.textures(2);
+});
+
+export const awning = (c1, c2) => cached('awn' + c1 + c2, () => {
+  const S = 256, im = new Img(S);
+  const a = new THREE.Color(c1), b = new THREE.Color(c2);
+  im.each((x, y, u, v, i) => {
+    const s = Math.floor(u * 8) % 2 ? a : b;
+    const weave = 0.92 + 0.08 * ((x + y) % 2) + 0.08 * fbm(u, v, 32, 2, 130);
+    const dirt = 0.85 + 0.15 * fbm(u, v, 4, 4, 131);
+    im.set(i, s.r * weave * dirt, s.g * weave * dirt, s.b * weave * dirt, 0.5 + 0.05 * ((x + y) % 2));
+  });
+  return im.textures(1.5);
+});
+
+export const burlap = () => cached('burlap', () => {
+  const S = 256, im = new Img(S);
+  im.each((x, y, u, v, i) => {
+    const w = (Math.sin(u * Math.PI * 128) * Math.sin(v * Math.PI * 128));
+    const n = fbm(u, v, 8, 4, 140);
+    const q = 0.8 + 0.12 * w + 0.2 * n;
+    im.set(i, 0.66 * q, 0.58 * q, 0.42 * q, 0.5 + 0.15 * w);
+  });
+  return im.textures(2.5);
+});
+
+export const bark = () => cached('bark', () => {
+  const S = 256, im = new Img(S);
+  im.each((x, y, u, v, i) => {
+    const ring = Math.abs(Math.sin(v * Math.PI * 16 + fbm(u, v, 8, 2, 150) * 2));
+    const n = fbm(u, v, 16, 3, 151);
+    const q = 0.6 + 0.3 * ring + 0.2 * n;
+    im.set(i, 0.45 * q, 0.36 * q, 0.25 * q, ring * 0.6 + n * 0.2);
+  });
+  return im.textures(4);
+});
+
+export const palmLeaf = () => cached('palm', () => {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 512, 128);
+  g.strokeStyle = '#5d6a2e'; g.lineWidth = 5;
+  g.beginPath(); g.moveTo(0, 64); g.quadraticCurveTo(256, 58, 512, 64); g.stroke();
+  for (let i = 4; i < 500; i += 7) {
+    const len = 58 * Math.sin((i / 512) * Math.PI) + 6;
+    for (const sgn of [-1, 1]) {
+      const hue = 70 + Math.random() * 25, l = 26 + Math.random() * 14;
+      g.strokeStyle = `hsl(${hue},45%,${l}%)`; g.lineWidth = 3.2;
+      g.beginPath(); g.moveTo(i, 64); g.quadraticCurveTo(i + 8, 64 + sgn * len * 0.5, i + 18, 64 + sgn * len); g.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO;
   return t;
+});
+
+export const grassDry = () => cached('grass', () => {
+  const S = 512, im = new Img(S);
+  im.each((x, y, u, v, i) => {
+    const n = fbm(u, v, 8, 5, 160), b = fbm(u, v, 64, 2, 161);
+    const g2 = n > 0.5;
+    const q = 0.8 + 0.3 * b;
+    if (g2) im.set(i, 0.6 * q, 0.55 * q, 0.3 * q, 0.6 + 0.2 * b);
+    else im.set(i, 0.6 * q, 0.48 * q, 0.32 * q, 0.4 + 0.1 * b);
+  });
+  return im.textures(2);
+});
+
+// ================= Stoffe & Ausrüstung =================
+function fabricWeave(x, y, u, v, s) { return 0.93 + 0.07 * ((x + y) & 1) + 0.06 * (fbm(u, v, 48, 2, s) - 0.5); }
+
+export const camo = (kind) => cached('camo' + kind, () => {
+  const S = 512, im = new Img(S);
+  const P = {
+    desert: [[0.78, 0.70, 0.54], [0.64, 0.55, 0.40], [0.50, 0.42, 0.31], [0.36, 0.30, 0.24]],
+    wood: [[0.43, 0.44, 0.31], [0.32, 0.31, 0.21], [0.22, 0.22, 0.16], [0.10, 0.10, 0.09]],
+    urban: [[0.55, 0.56, 0.55], [0.40, 0.41, 0.41], [0.26, 0.27, 0.28], [0.12, 0.12, 0.13]],
+  }[kind];
+  im.each((x, y, u, v, i) => {
+    let c = P[0];
+    if (fbm(u, v, 4, 4, 170) > 0.52) c = P[1];
+    if (fbm(u, v, 5, 4, 171) > 0.58) c = P[2];
+    if (fbm(u, v, 9, 3, 172) > 0.66) c = P[3];
+    const w = fabricWeave(x, y, u, v, 173);
+    im.set(i, c[0] * w, c[1] * w, c[2] * w, 0.5 + 0.05 * ((x + y) & 1));
+  });
+  return im.textures(1.2);
+});
+
+export const fabric = (hex, rough = 1) => cached('fab' + hex, () => {
+  const S = 256, im = new Img(S);
+  const c = new THREE.Color(hex);
+  im.each((x, y, u, v, i) => {
+    const w = fabricWeave(x, y, u, v, 180) * (0.92 + 0.12 * fbm(u, v, 6, 3, 181));
+    // Nähte
+    const seam = Math.abs(u - 0.5) < 0.006 ? 0.75 : 1;
+    im.set(i, c.r * w * seam, c.g * w * seam, c.b * w * seam, 0.5 + 0.06 * ((x + y) & 1) * rough);
+  });
+  return im.textures(1.5);
+});
+
+export const knit = (hex) => cached('knit' + hex, () => {
+  const S = 256, im = new Img(S);
+  const c = new THREE.Color(hex);
+  im.each((x, y, u, v, i) => {
+    const rib = Math.abs(Math.sin(u * Math.PI * 48));
+    const st = Math.abs(Math.sin((v * 64 + (Math.floor(u * 48) % 2) * 0.5) * Math.PI));
+    const q = 0.75 + 0.25 * rib * (0.7 + 0.3 * st);
+    im.set(i, c.r * q + 0.02, c.g * q + 0.02, c.b * q + 0.02, rib * 0.5 + st * 0.2);
+  });
+  return im.textures(3);
+});
+
+export const shemagh = () => cached('shemagh', () => {
+  const S = 256, im = new Img(S);
+  im.each((x, y, u, v, i) => {
+    const gx = Math.floor(u * 16), gy = Math.floor(v * 16);
+    const fx = u * 16 - gx, fy = v * 16 - gy;
+    const line = fx < 0.25 || fy < 0.25;
+    const red = line && ((gx + gy) % 2 === 0 || (fx < 0.25 && fy < 0.25));
+    const w = fabricWeave(x, y, u, v, 190);
+    if (red) im.set(i, 0.55 * w, 0.12 * w, 0.12 * w, 0.55);
+    else im.set(i, 0.86 * w, 0.83 * w, 0.76 * w, 0.5);
+  });
+  return im.textures(1.5);
+});
+
+export const webbing = (hex) => cached('web' + hex, () => {
+  const S = 256, im = new Img(S);
+  const c = new THREE.Color(hex);
+  im.each((x, y, u, v, i) => {
+    const row = v * 8 - Math.floor(v * 8);
+    const strap = row > 0.15 && row < 0.6;
+    const slot = strap && (Math.floor(u * 6 + 0.5) !== Math.floor(u * 6 + 0.45));
+    let q = fabricWeave(x, y, u, v, 200) * (strap ? 1.08 : 0.92);
+    if (slot) q *= 0.5;
+    im.set(i, c.r * q, c.g * q, c.b * q, strap ? 0.7 : 0.4);
+  });
+  return im.textures(2.5);
+});
+
+export const leather = (hex) => cached('lea' + hex, () => {
+  const S = 256, im = new Img(S);
+  const c = new THREE.Color(hex);
+  im.each((x, y, u, v, i) => {
+    const n = fbm(u, v, 24, 4, 210), n2 = fbm(u, v, 4, 3, 211);
+    const q = 0.8 + 0.25 * n + 0.15 * n2;
+    im.set(i, c.r * q, c.g * q, c.b * q, n);
+  });
+  return im.textures(2);
+});
+
+export const skin = (hex) => cached('skin' + hex, () => {
+  const S = 128, im = new Img(S);
+  const c = new THREE.Color(hex);
+  im.each((x, y, u, v, i) => {
+    const n = fbm(u, v, 16, 3, 220);
+    const q = 0.93 + 0.12 * n;
+    im.set(i, c.r * q, c.g * q * 0.98, c.b * q * 0.97, n * 0.3);
+  });
+  return im.textures(0.8);
+});
+
+export function patchTexture(text, bg = '#141820', fg = '#e8e8e0') {
+  return cached('patch' + text + bg, () => {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+    const g = c.getContext('2d');
+    g.fillStyle = bg; g.fillRect(0, 0, 512, 128);
+    for (let i = 0; i < 1500; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.04})`; g.fillRect(Math.random() * 512, Math.random() * 128, 2, 2); }
+    g.fillStyle = fg; g.font = 'bold 92px "Arial Black", Arial, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 256, 68);
+    g.strokeStyle = 'rgba(255,255,255,0.15)'; g.lineWidth = 6; g.strokeRect(5, 5, 502, 118);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO;
+    return t;
+  });
 }
 
-export function sandTexture() {
-  const S = 512, c = cv(S, S), g = c.getContext('2d'), r = rnd(7);
-  g.fillStyle = '#cfb183'; g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 70; i++) {
-    const x = r() * S, y = r() * S, rad = 20 + r() * 80;
-    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    const dark = r() < 0.5;
-    gr.addColorStop(0, dark ? 'rgba(120,90,55,0.16)' : 'rgba(240,220,180,0.16)');
-    gr.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = gr;
-    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { g.save(); g.translate(ox, oy); g.fillRect(x - rad, y - rad, rad * 2, rad * 2); g.restore(); }
-  }
-  for (let i = 0; i < 2500; i++) {
-    g.fillStyle = r() < 0.5 ? 'rgba(90,65,40,0.35)' : 'rgba(250,235,200,0.35)';
-    g.fillRect(r() * S, r() * S, 1 + r() * 2, 1 + r() * 2);
-  }
-  grain(g, S, S, 22, r);
-  return toTex(c);
-}
-
-export function wallTexture() {
-  const S = 512, c = cv(S, S), g = c.getContext('2d'), r = rnd(11);
-  g.fillStyle = '#d8bd8e'; g.fillRect(0, 0, S, S);
-  const rows = 8, bh = S / rows;
-  for (let row = 0; row < rows; row++) {
-    const off = (row % 2) * 64;
-    for (let x = -off; x < S; x += 128) {
-      const t = (r() - 0.5) * 30;
-      g.fillStyle = `rgb(${214 + t},${186 + t},${138 + t * 0.8})`;
-      g.fillRect(x + 2, row * bh + 2, 124, bh - 4);
-      // abgeplatzte Stellen
-      if (r() < 0.3) { g.fillStyle = 'rgba(150,115,75,0.35)'; g.fillRect(x + r() * 90, row * bh + r() * 40, 10 + r() * 30, 6 + r() * 14); }
-    }
-  }
-  g.fillStyle = 'rgba(120,95,60,0.55)';
-  for (let row = 0; row <= rows; row++) g.fillRect(0, row * bh - 2, S, 3);
-  for (let row = 0; row < rows; row++) {
-    const off = (row % 2) * 64;
-    for (let x = -off; x <= S; x += 128) g.fillRect(x - 1, row * bh, 3, bh);
-  }
-  // Putz-Flecken
-  for (let i = 0; i < 25; i++) {
-    const x = r() * S, y = r() * S, rad = 30 + r() * 90;
-    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, 'rgba(235,215,175,0.5)'); gr.addColorStop(1, 'rgba(235,215,175,0)');
-    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
-  }
-  grain(g, S, S, 26, r);
-  return toTex(c);
-}
-
-export function woodTexture() {
-  const S = 256, c = cv(S, S), g = c.getContext('2d'), r = rnd(5);
-  g.fillStyle = '#5a3c22'; g.fillRect(0, 0, S, S);
-  const pw = S / 6;
-  for (let i = 0; i < 6; i++) {
-    const t = (r() - 0.5) * 24;
-    g.fillStyle = `rgb(${96 + t},${66 + t},${38 + t})`;
-    g.fillRect(i * pw + 2, 0, pw - 4, S);
-    g.strokeStyle = 'rgba(40,25,10,0.35)';
-    for (let k = 0; k < 6; k++) {
-      g.beginPath();
-      const x0 = i * pw + 4 + r() * (pw - 8);
-      g.moveTo(x0, 0);
-      g.bezierCurveTo(x0 + 4, S * 0.3, x0 - 4, S * 0.6, x0 + 2, S);
-      g.stroke();
-    }
-  }
-  // Querlatten & Nägel
-  g.fillStyle = '#4a311b'; g.fillRect(0, S * 0.15, S, 18); g.fillRect(0, S * 0.78, S, 18);
-  g.fillStyle = '#222';
-  for (let i = 0; i < 6; i++) { g.fillRect(i * pw + pw / 2 - 2, S * 0.15 + 7, 4, 4); g.fillRect(i * pw + pw / 2 - 2, S * 0.78 + 7, 4, 4); }
-  grain(g, S, S, 20, r);
-  return toTex(c);
-}
-
-export function crateTexture() {
-  const S = 256, c = cv(S, S), g = c.getContext('2d'), r = rnd(3);
-  g.fillStyle = '#9c7444'; g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 8; i++) {
-    const t = (r() - 0.5) * 26;
-    g.fillStyle = `rgb(${160 + t},${120 + t},${72 + t})`;
-    g.fillRect(0, i * 32 + 1, S, 30);
-  }
-  g.strokeStyle = '#6b4a26'; g.lineWidth = 22;
-  g.strokeRect(11, 11, S - 22, S - 22);
-  g.lineWidth = 18;
-  g.beginPath(); g.moveTo(20, 20); g.lineTo(S - 20, S - 20); g.stroke();
-  g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 2; g.strokeRect(22, 22, S - 44, S - 44);
-  grain(g, S, S, 24, r);
-  return toTex(c);
-}
-
-export function tileTexture() {
-  const S = 256, c = cv(S, S), g = c.getContext('2d'), r = rnd(9);
-  g.fillStyle = '#8f8470'; g.fillRect(0, 0, S, S);
-  const n = 4, ts = S / n;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const t = (r() - 0.5) * 30;
-    g.fillStyle = `rgb(${190 + t},${172 + t},${140 + t})`;
-    g.fillRect(x * ts + 2, y * ts + 2, ts - 4, ts - 4);
-  }
-  grain(g, S, S, 22, r);
-  return toTex(c);
-}
-
+// ================= Effekte & Sonstiges =================
 export function siteDecal(letter) {
-  const S = 256, c = cv(S, S), g = c.getContext('2d');
-  g.clearRect(0, 0, S, S);
-  g.font = 'bold 200px Impact, Arial Black, sans-serif';
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = 'rgba(150,30,20,0.75)';
-  g.fillText(letter, S / 2, S / 2 + 10);
-  // Sprühnebel
-  const r = rnd(letter.charCodeAt(0));
-  for (let i = 0; i < 400; i++) { g.fillStyle = 'rgba(150,30,20,0.25)'; g.fillRect(S / 2 + (r() - 0.5) * 220, S / 2 + (r() - 0.5) * 220, 2, 2); }
-  return toTex(c, false);
+  return cached('site' + letter, () => {
+    const S = 512, c = document.createElement('canvas'); c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    g.font = `bold ${S * 0.8}px Impact, "Arial Black", sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = 'rgba(160,32,22,0.85)';
+    g.fillText(letter, S / 2, S / 2 + 20);
+    // abgenutzte Farbe
+    g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.6})`; const r = Math.random() * 6; g.fillRect(Math.random() * S, Math.random() * S, r, r); }
+    g.globalCompositeOperation = 'source-over';
+    for (let i = 0; i < 600; i++) { g.fillStyle = 'rgba(160,32,22,0.3)'; g.fillRect(S / 2 + (Math.random() - 0.5) * S * 0.9, S / 2 + (Math.random() - 0.5) * S * 0.9, 2, 2); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO;
+    return t;
+  });
+}
+
+export function graffiti(text, color) {
+  return cached('graf' + text, () => {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+    const g = c.getContext('2d');
+    g.font = 'bold 120px Impact, "Arial Black", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.lineWidth = 10; g.strokeStyle = 'rgba(20,20,20,0.7)'; g.strokeText(text, 256, 128);
+    g.fillStyle = color; g.fillText(text, 256, 128);
+    g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 1500; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.5})`; g.fillRect(Math.random() * 512, Math.random() * 256, 3, 3); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  });
 }
 
 export function softSprite() {
-  const S = 64, c = cv(S, S), g = c.getContext('2d');
-  const gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, S, S);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  return cached('soft', () => {
+    const S = 64, c = document.createElement('canvas'); c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  });
 }
 
 export function smokeSprite() {
-  const S = 128, c = cv(S, S), g = c.getContext('2d'), r = rnd(21);
-  for (let i = 0; i < 30; i++) {
-    const x = S / 2 + (r() - 0.5) * 50, y = S / 2 + (r() - 0.5) * 50, rad = 20 + r() * 30;
-    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, 'rgba(255,255,255,0.25)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = gr; g.fillRect(0, 0, S, S);
-  }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  return cached('smoke', () => {
+    const S = 256, im = new Img(S);
+    const c = document.createElement('canvas'); c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    const img = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const u = x / S, v = y / S;
+      const d = Math.hypot(u - 0.5, v - 0.5) * 2;
+      const n = fbm(u, v, 4, 5, 230);
+      const a = clamp01((1 - d) * 1.6 - 0.2) * clamp01(n * 1.8 - 0.35);
+      const l = 200 + 55 * fbm(u, v, 8, 3, 231);
+      const i = (y * S + x) * 4;
+      img.data[i] = l; img.data[i + 1] = l; img.data[i + 2] = l; img.data[i + 3] = a * 255;
+    }
+    g.putImageData(img, 0, 0);
+    void im;
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  });
 }
 
-export function decalTexture() {
-  const S = 32, c = cv(S, S), g = c.getContext('2d');
-  const gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-  gr.addColorStop(0, 'rgba(10,8,6,1)'); gr.addColorStop(0.35, 'rgba(30,25,20,0.85)'); gr.addColorStop(1, 'rgba(30,25,20,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, S, S);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+export function flameSprite() {
+  return cached('flame', () => {
+    const S = 128, c = document.createElement('canvas'); c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    const img = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const u = x / S, v = y / S;
+      const d = Math.hypot(u - 0.5, v - 0.5) * 2;
+      const n = fbm(u, v, 5, 4, 240);
+      const a = clamp01((1 - d) * 1.4) * clamp01(n * 2 - 0.3);
+      const i = (y * S + x) * 4;
+      img.data[i] = 255; img.data[i + 1] = 150 + 105 * (1 - d); img.data[i + 2] = 60 + 120 * clamp01(1 - d * 1.5); img.data[i + 3] = a * 255;
+    }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  });
+}
+
+export function muzzleSprite() {
+  return cached('muzzle', () => {
+    const S = 128, c = document.createElement('canvas'); c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    g.translate(S / 2, S / 2);
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, S / 2);
+    gr.addColorStop(0, 'rgba(255,250,220,1)'); gr.addColorStop(0.25, 'rgba(255,200,90,0.9)'); gr.addColorStop(1, 'rgba(255,120,20,0)');
+    g.fillStyle = gr;
+    for (let k = 0; k < 7; k++) {
+      g.rotate((Math.PI * 2) / 7);
+      g.beginPath(); g.moveTo(0, -6); g.lineTo(S * (0.3 + Math.random() * 0.2), 0); g.lineTo(0, 6); g.fill();
+    }
+    g.beginPath(); g.arc(0, 0, S * 0.2, 0, Math.PI * 2); g.fill();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  });
+}
+
+export function muzzleSideSprite() {
+  return cached('muzzleSide', () => {
+    const W = 256, Hh = 64, c = document.createElement('canvas'); c.width = W; c.height = Hh;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(20, Hh / 2, 0, 20, Hh / 2, W * 0.9);
+    gr.addColorStop(0, 'rgba(255,250,220,1)'); gr.addColorStop(0.3, 'rgba(255,190,80,0.8)'); gr.addColorStop(1, 'rgba(255,120,20,0)');
+    g.fillStyle = gr;
+    g.beginPath(); g.moveTo(0, Hh / 2 - 10); g.quadraticCurveTo(W * 0.5, Hh / 2 - 26, W, Hh / 2); g.quadraticCurveTo(W * 0.5, Hh / 2 + 26, 0, Hh / 2 + 10); g.fill();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  });
+}
+
+export function bulletHole() {
+  return cached('hole', () => {
+    const S = 64, c = document.createElement('canvas'); c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    gr.addColorStop(0, 'rgba(5,4,3,1)'); gr.addColorStop(0.18, 'rgba(15,12,9,0.95)'); gr.addColorStop(0.3, 'rgba(60,48,35,0.6)'); gr.addColorStop(1, 'rgba(60,48,35,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+    g.strokeStyle = 'rgba(20,15,10,0.6)'; g.lineWidth = 1;
+    for (let k = 0; k < 6; k++) { const a = Math.random() * 6.28; g.beginPath(); g.moveTo(S / 2, S / 2); g.lineTo(S / 2 + Math.cos(a) * S * 0.35, S / 2 + Math.sin(a) * S * 0.35); g.stroke(); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  });
+}
+
+export function bloodSplat() {
+  return cached('blood', () => {
+    const S = 128, c = document.createElement('canvas'); c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    for (let k = 0; k < 26; k++) {
+      const r = Math.random() * 18 + 3, d = Math.random() * 40;
+      const a = Math.random() * 6.28;
+      g.fillStyle = `rgba(${90 + Math.random() * 40},8,8,${0.6 + Math.random() * 0.4})`;
+      g.beginPath(); g.arc(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d, r * (1 - d / 60), 0, 6.28); g.fill();
+    }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  });
 }
 
 export function scorchTexture() {
-  const S = 128, c = cv(S, S), g = c.getContext('2d');
-  const gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-  gr.addColorStop(0, 'rgba(15,10,5,0.9)'); gr.addColorStop(0.6, 'rgba(25,18,10,0.5)'); gr.addColorStop(1, 'rgba(25,18,10,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, S, S);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  return cached('scorch', () => {
+    const S = 256, c = document.createElement('canvas'); c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    const img = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const u = x / S, v = y / S, d = Math.hypot(u - 0.5, v - 0.5) * 2;
+      const n = fbm(u, v, 6, 4, 250);
+      const a = clamp01((1 - d) * 1.5 - 0.1) * (0.6 + 0.4 * n);
+      const i = (y * S + x) * 4;
+      img.data[i] = 15; img.data[i + 1] = 12; img.data[i + 2] = 8; img.data[i + 3] = a * 235;
+    }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  });
+}
+
+// Alle schweren Texturen vorab erzeugen (mit Fortschritt)
+export async function preload(onProgress) {
+  const jobs = [() => plaster(0), () => plaster(1), () => plaster(2), () => plaster(3), stone, sand, cobbles, flagstones, concrete,
+    () => crateWood(0), () => crateWood(1), () => crateWood(2), doorWood, () => paintedMetal(0x2f5d8a), () => paintedMetal(0x8a2f25),
+    () => paintedMetal(0x3e5a32), () => paintedMetal(0x6b6f72), burlap, bark, grassDry,
+    () => camo('desert'), () => camo('wood'), () => camo('urban'), smokeSprite, flameSprite, scorchTexture];
+  for (let i = 0; i < jobs.length; i++) {
+    jobs[i]();
+    onProgress && onProgress((i + 1) / jobs.length);
+    await new Promise((r) => setTimeout(r, 0));
+  }
 }

@@ -28,7 +28,7 @@ export class HUD {
     const g = c.getContext('2d');
     for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
       const ch = cellAt(x, z);
-      g.fillStyle = ch === '#' || ch === 'D' ? 'rgba(0,0,0,0)' : ch === 'C' ? 'rgba(120,100,70,0.9)' : ch === 'c' ? 'rgba(170,145,105,0.9)' : ch === 'p' ? 'rgba(190,175,150,0.95)' : 'rgba(205,185,145,0.85)';
+      g.fillStyle = ch === '#' || ch === 'D' ? 'rgba(0,0,0,0)' : ch === 'C' ? 'rgba(120,100,70,0.9)' : ch === 'c' ? 'rgba(170,145,105,0.9)' : ch === 'p' ? 'rgba(190,175,150,0.95)' : ch === 'g' ? 'rgba(120,135,80,0.9)' : ch === 'w' ? 'rgba(110,95,70,0.9)' : ch === 'b' ? 'rgba(90,100,110,0.9)' : ch === 'S' ? 'rgba(150,135,100,0.9)' : 'rgba(205,185,145,0.85)';
       g.fillRect(x * s, z * s, s, s);
     }
     g.font = 'bold 22px sans-serif'; g.fillStyle = 'rgba(200,40,30,0.9)'; g.textAlign = 'center'; g.textBaseline = 'middle';

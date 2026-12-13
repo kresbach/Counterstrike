@@ -7,7 +7,10 @@ import {
 import { WEAPONS, EQUIP, newGun } from './weapons.js';
 import { Entity } from './entity.js';
 import { BotBrain } from './bot.js';
-import { createCharacter, ViewModel, buildGun } from './models.js';
+import { createCharacter } from './characters.js';
+import { ViewModel, buildGun } from './guns.js';
+import { createSky, makeEnvironment, createLights, createComposer, createDust } from './env.js';
+import { setAnisotropy } from './textures.js';
 import { buildWorld } from './world.js';
 import { Effects } from './effects.js';
 import { HUD } from './hud.js';
@@ -21,31 +24,31 @@ export class Game {
     this.opts = opts;
     this.canvas = canvas;
     this.now = 0;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: opts.gfx === 'high', powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, opts.gfx === 'high' ? 1.5 : 1));
+    const Q = this.quality = opts.gfx === 'low' || opts.gfx === 'ultra' ? opts.gfx : 'high';
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Q === 'low', powerPreference: 'high-performance', stencil: false });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, Q === 'ultra' ? 2 : Q === 'high' ? 1.25 : 1));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-    this.renderer.shadowMap.enabled = opts.gfx === 'high';
+    this.renderer.toneMappingExposure = 0.95;
+    this.renderer.shadowMap.enabled = Q !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.autoClear = false;
+    setAnisotropy(Q === 'low' ? 2 : Math.min(16, this.renderer.capabilities.getMaxAnisotropy()));
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0xd9cdb6, 60, 220);
-    this.camera = new THREE.PerspectiveCamera(74, 1, 0.05, 1200);
+    this.scene.fog = new THREE.Fog(0xd8cbb2, 70, 330);
+    this.camera = new THREE.PerspectiveCamera(74, 1, 0.05, 1500);
     this.baseFov = 74;
-    this.scene.add(new THREE.HemisphereLight(0xcfe3ff, 0xb89464, 1.25));
-    const sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
-    const mid = new THREE.Vector3(60, 0, 64);
-    sun.position.set(mid.x + 50, 75, mid.z + 35);
-    sun.target.position.copy(mid);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(opts.gfx === 'high' ? 4096 : 1024, opts.gfx === 'high' ? 4096 : 1024);
-    const sc = sun.shadow.camera; sc.left = -90; sc.right = 90; sc.top = 90; sc.bottom = -90; sc.near = 10; sc.far = 220;
-    sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
-    this.scene.add(sun, sun.target);
-    buildWorld(this.scene);
-    this.effects = new Effects(this.scene);
+    this.sky = createSky();
+    this.scene.add(this.sky);
+    this.scene.environment = makeEnvironment(this.renderer);
+    this.scene.environmentIntensity = 0.55;
+    this.lights = createLights(this.scene, Q);
+    this.lights.follow(new THREE.Vector3(60, 0, 64));
+    this.world = buildWorld(this.scene, Q) || {};
+    this.dust = Q === 'low' ? null : createDust(this.scene);
+    this.effects = new Effects(this.scene, Q);
     this.viewmodel = new ViewModel();
-    this.viewmodel.setFlashTexture(this.effects.soft);
+    this.viewmodel.setEnvironment(this.scene.environment);
+    this.post = Q === 'low' ? null : createComposer(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q);
     this.hud = new HUD(this);
     this.entities = [];
     this.drops = [];
@@ -57,7 +60,7 @@ export class Game {
     this.roundNum = 1;
     this.phase = 'freeze'; this.phaseEnd = 0;
     this.bomb = { state: 'none', pos: new THREE.Vector3(), mesh: null, site: null };
-    this.bombMesh = buildGun('c4'); this.bombMesh.scale.setScalar(1.6); this.bombMesh.visible = false;
+    this.bombMesh = buildGun('c4', { world: true }); this.bombMesh.scale.setScalar(1.25); this.bombMesh.visible = false;
     this.bombLight = new THREE.PointLight(0xff2000, 0, 4); this.bombMesh.add(this.bombLight);
     this.scene.add(this.bombMesh);
     this.specIdx = 0; this.specTarget = null;
@@ -72,6 +75,7 @@ export class Game {
   resize() {
     const w = innerWidth, h = innerHeight;
     this.renderer.setSize(w, h, false);
+    if (this.post) this.post.setSize(w, h);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     this.viewmodel.camera.aspect = w / h; this.viewmodel.camera.updateProjectionMatrix();
   }
@@ -99,7 +103,7 @@ export class Game {
   }
   makeModel(e) {
     if (e.model) e.model.dispose();
-    e.model = createCharacter(e.team);
+    e.model = createCharacter(e.team, this.entities.indexOf(e) + (e.team === 'T' ? 0 : 1));
     this.scene.add(e.model.root);
   }
 
@@ -385,7 +389,8 @@ export class Game {
       const hp = new THREE.Vector3(wh.x, wh.y, wh.z);
       if (showTracer) this.effects.tracer(muzzle, hp);
       if (!wh.sky) {
-        this.effects.impact(wh.x, wh.y, wh.z, wh.nx, wh.ny, wh.nz, wh.cell === 'c' || wh.cell === 'C' || wh.cell === 'D' ? 0x8a6a40 : 0xd8c49a);
+        const wood = wh.cell === 'c' || wh.cell === 'C' || wh.cell === 'D';
+        this.effects.impact(wh.x, wh.y, wh.z, wh.nx, wh.ny, wh.nz, wood ? 0x8a6a40 : 0xd8c49a, wood ? 'wood' : wh.cell === 'b' ? 'metal' : 'stone');
         if (this.isNear(hp, 25)) { Sound.impact(hp); Sound.ricochet(hp); }
       }
       if (pens > 0 && wh.pen) {
@@ -394,7 +399,7 @@ export class Game {
         let thick = 0;
         while (thick < 2.6 && pointInSolid(p.x, p.y, p.z)) { p.addScaledVector(dir, 0.05); thick += 0.05; }
         if (thick < 2.6) {
-          this.effects.impact(p.x, p.y, p.z, dir.x, dir.y, dir.z, 0x8a6a40);
+          this.effects.impact(p.x, p.y, p.z, dir.x, dir.y, dir.z, 0x8a6a40, 'wood');
           o = p; remaining -= wh.dist + thick; travelled += wh.dist + thick;
           damage *= thick > 1 ? 0.35 : 0.6; pens--;
           continue;
@@ -446,6 +451,7 @@ export class Game {
     if (group !== 'none') { v.vel.x *= 0.5; v.vel.z *= 0.5; }
     if (hitPos && group !== 'none') {
       this.effects.blood(hitPos.x, hitPos.y, hitPos.z, dir, group === 'head');
+      if (v.model) v.model.hit();
       if (this.isNear(hitPos, 30) || att === this.player) Sound.hit(att === this.player ? null : hitPos, group === 'head', v.helmet);
     }
     if (v === this.player) {
@@ -490,8 +496,8 @@ export class Game {
   // ================= Gegenstände =================
   dropGun(e, gun, quiet) {
     if (gun === e.primary) e.primary = null; else if (gun === e.secondary) e.secondary = null;
-    const mesh = buildGun(gun.id, gun.silenced);
-    mesh.scale.setScalar(1.3);
+    const mesh = buildGun(gun.id, { silenced: gun.silenced, world: true });
+    mesh.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     const eye = e.eye(new THREE.Vector3());
     const dir = e.viewDir(new THREE.Vector3(), false);
     const d = { kind: 'gun', gun, mesh, pos: eye.clone().addScaledVector(dir, 0.5), vel: dir.clone().multiplyScalar(e.alive ? 5 : 1.5).add(e.vel), owner: e, ownerUntil: this.now + 1.2, rest: false };
@@ -606,8 +612,8 @@ export class Game {
     const yaw = e.yaw, pitch = e.pitch + 0.1;
     const dir = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
     const speed = strong ? 18 : 8;
-    const mesh = buildGun(type);
-    mesh.scale.setScalar(1.6);
+    const mesh = buildGun(type, { world: true });
+    mesh.scale.setScalar(1.15);
     const g = { type, pos: eye.clone().addScaledVector(dir, 0.4), vel: dir.multiplyScalar(speed).add(e.vel.clone().multiplyScalar(0.8)), mesh, thrower: e, t: 0, fuse: type === 'smoke' ? 1.8 : 1.6, done: false, still: 0 };
     if (pointInSolid(g.pos.x, g.pos.y, g.pos.z)) g.pos.copy(eye);
     mesh.position.copy(g.pos);
@@ -725,7 +731,9 @@ export class Game {
 
   onShot(e, def, silenced) {
     if (e === this.player) this.viewmodel.fire();
-    else if (this.isNear(e.pos, 60)) this.effects.muzzle(e.eye(new THREE.Vector3()).addScaledVector(e.viewDir(new THREE.Vector3()), 0.8));
+    else if (this.isNear(e.pos, 60)) {
+      if (!silenced) { e.model.fire(); this.effects.muzzle(e.model.muzzleWorld(new THREE.Vector3())); }
+    }
     if (e === this.player || (this.viewEntity() === e)) { Sound.shot(def.snd, null, silenced); if (e !== this.player) this.viewmodel.fire(); }
     else Sound.shot(def.snd, e.eye(new THREE.Vector3()), silenced);
     if (!silenced) this.emitNoise(e, 45);
@@ -950,20 +958,36 @@ export class Game {
     }
     if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
     for (const e of this.entities) {
-      e.model.update(e, dt);
       const gid = e.alive ? e.curId() : null;
       const gun = e.curGun();
       e.model.setWeapon(gid, gun && gun.silenced);
+      // weit entfernte Figuren seltener animieren
+      const far = e.pos.distanceToSquared(cam.position) > 3600;
+      if (!far || (this.frameNo + e.id) % 2 === 0) e.model.update(e, far ? dt * 2 : dt, this.now);
       e.model.root.visible = e !== v;
     }
+    this.frameNo = (this.frameNo || 0) + 1;
+    this.lights.follow(cam.position);
+    if (this.dust) this.dust.update(dt, cam.position, this.now);
+    this.sky.position.copy(cam.position);
+    this.sky.material.uniforms.time.value = this.now;
+    if (this.world.lights) for (const L of this.world.lights) L.visible = L.position.distanceToSquared(cam.position) < 900;
     Sound.setListener(cam.position.x, cam.position.y, cam.position.z, v ? v.yaw : 0);
-    this.renderer.clear();
-    this.renderer.render(this.scene, cam);
-    if (v && !(v.zoom && v.curDef().type === 'sniper')) {
+    const showVm = !!(v && !(v.zoom && v.curDef().type === 'sniper'));
+    if (showVm) {
       this.viewmodel.setWeapon(v);
       this.viewmodel.update(dt, v, this.now, this.mouseDX, this.mouseDY);
-      this.renderer.clearDepth();
-      this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+    }
+    if (this.post) {
+      this.post.vm.enabled = showVm;
+      this.post.composer.render(dt);
+    } else {
+      this.renderer.clear();
+      this.renderer.render(this.scene, cam);
+      if (showVm) {
+        this.renderer.clearDepth();
+        this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+      }
     }
     this.mouseDX = 0; this.mouseDY = 0;
   }

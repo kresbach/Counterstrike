@@ -1,0 +1,413 @@
+// Realistischere Spielfiguren mit Gelenkskelett, IK-Armen/-Beinen und Ausrüstung.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import * as TX from './textures.js';
+import { buildGun } from './guns.js';
+import { WEAPONS } from './weapons.js';
+
+// ---------------- Materialien ----------------
+const mcache = new Map();
+function texMat(key, texFn, opts = {}) {
+  if (mcache.has(key)) return mcache.get(key);
+  const t = texFn();
+  const m = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughness: 0.9, ...opts });
+  mcache.set(key, m);
+  return m;
+}
+function colMat(key, opts) {
+  if (!mcache.has(key)) mcache.set(key, new THREE.MeshStandardMaterial(opts));
+  return mcache.get(key);
+}
+const M = {
+  camo: (k) => texMat('camo' + k, () => TX.camo(k)),
+  fab: (hex) => texMat('fab' + hex, () => TX.fabric(hex)),
+  knit: (hex) => texMat('knit' + hex, () => TX.knit(hex)),
+  web: (hex) => texMat('web' + hex, () => TX.webbing(hex), { roughness: 0.85 }),
+  lea: (hex) => texMat('lea' + hex, () => TX.leather(hex), { roughness: 0.7 }),
+  skin: (hex) => texMat('skin' + hex, () => TX.skin(hex), { roughness: 0.65 }),
+  shemagh: () => texMat('shem', () => TX.shemagh()),
+  rubber: () => colMat('rubber', { color: 0x161616, roughness: 0.85 }),
+  plastic: (hex) => colMat('pl' + hex, { color: hex, roughness: 0.55, metalness: 0.05 }),
+  helmet: (hex) => colMat('helm' + hex, { color: hex, roughness: 0.72, metalness: 0.08 }),
+  lens: (hex, op) => colMat('lens' + hex + op, { color: hex, roughness: 0.05, metalness: 0.6, transparent: true, opacity: op }),
+  eye: () => colMat('eye', { color: 0xdcd4cc, roughness: 0.25 }),
+  iris: () => colMat('iris', { color: 0x2a1f18, roughness: 0.2 }),
+  metal: () => colMat('cmetal', { color: 0x3a3a3c, roughness: 0.4, metalness: 0.8 }),
+  patch: (text) => { const k = 'patch' + text; if (!mcache.has(k)) mcache.set(k, new THREE.MeshStandardMaterial({ map: TX.patchTexture(text), roughness: 0.9 })); return mcache.get(k); },
+  c4: () => colMat('c4', { color: 0xd8d2bc, roughness: 0.8 }),
+  tape: () => colMat('tape', { color: 0x30363c, roughness: 0.6 }),
+};
+
+// ---------------- Varianten ----------------
+const VARIANTS = {
+  T: [
+    { top: () => M.fab(0x4a4b33), pants: () => M.camo('desert'), rig: 0x8a7a58, head: 'balaclava', headCol: 0x1a1a1a, boots: 0x7a6040, gloves: 0x1d1d1d, skin: 0xb88a68 },
+    { top: () => M.fab(0x232323), pants: () => M.camo('wood'), rig: 0x4b5036, head: 'shemagh', boots: 0x4a3628, gloves: 0x3a3226, skin: 0xa57756 },
+    { top: () => M.lea(0x4f3a2a), pants: () => M.fab(0x2c3442), rig: 0x1f1f1f, head: 'balaclava', headCol: 0x2a2a28, shades: true, boots: 0x1d1a18, gloves: 0x1d1d1d, skin: 0xc8977a },
+    { top: () => M.camo('desert'), pants: () => M.camo('desert'), rig: 0x6b5f45, head: 'shemagh', boots: 0x8a7050, gloves: 0x5a4a35, skin: 0x9a6a4a },
+  ],
+  CT: [
+    { top: () => M.fab(0x2b3a52), pants: () => M.fab(0x2b3a52), vest: 0x1e242c, helmet: 0x222a34, eyes: 'goggles', boots: 0x141414, gloves: 0x151515, skin: 0xd0a080 },
+    { top: () => M.fab(0x26292e), pants: () => M.fab(0x26292e), vest: 0x1a1d22, helmet: 0x1d2126, eyes: 'visor', boots: 0x141414, gloves: 0x151515, skin: 0xc49272 },
+    { top: () => M.camo('urban'), pants: () => M.camo('urban'), vest: 0x1d232b, helmet: 0x232a33, eyes: 'glasses', boots: 0x141414, gloves: 0x181818, skin: 0xd8b090 },
+  ],
+};
+
+// ---------------- Geometrie-Helfer ----------------
+function part(parent, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.scale.set(sx, sy, sz);
+  m.castShadow = true; m.receiveShadow = true;
+  m.userData.part = true;
+  parent.add(m);
+  return m;
+}
+const rbox = (w, h, d, r = 0.02, seg = 2) => new RoundedBoxGeometry(w, h, d, seg, Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001));
+const cyl = (rt, rb, h, s = 12) => new THREE.CylinderGeometry(rt, rb, h, s);
+const sph = (r, ws = 14, hs = 10) => new THREE.SphereGeometry(r, ws, hs);
+function limb(parent, rTop, rBot, len, mat) {
+  part(parent, cyl(rTop, rBot, len, 12), mat, 0, -len / 2, 0);
+  part(parent, sph(rTop * 1.02, 12, 8), mat, 0, 0, 0);
+}
+// Verschmilzt alle direkten Mesh-Kinder einer Gruppe pro Material (weniger Draw-Calls)
+function bake(group) {
+  const byMat = new Map();
+  const remove = [];
+  for (const c of group.children) {
+    if (!c.isMesh || !c.userData.part || c.material.transparent) continue;
+    c.updateMatrix();
+    const g = c.geometry.clone().applyMatrix4(c.matrix);
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    const gi = g.index ? g.toNonIndexed() : g;
+    if (!byMat.has(c.material)) byMat.set(c.material, []);
+    byMat.get(c.material).push(gi);
+    remove.push(c);
+  }
+  for (const r of remove) group.remove(r);
+  for (const [mat, list] of byMat) {
+    const merged = mergeGeometries(list, false);
+    const m = new THREE.Mesh(merged, mat);
+    m.castShadow = true; m.receiveShadow = true;
+    group.add(m);
+  }
+  for (const c of group.children) if (!c.isMesh) bake(c);
+}
+
+const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4();
+
+// Zwei-Gelenk-IK: setzt Oberarm/-schenkel und Unterarm/-schenkel so, dass das Ende das Ziel erreicht
+function solveIK(upper, lower, end, start, target, a, b, pole) {
+  const dir = _v.copy(target).sub(start);
+  let d = dir.length();
+  d = Math.max(0.05, Math.min(a + b - 0.002, d));
+  dir.normalize();
+  const cosA = (a * a + d * d - b * b) / (2 * a * d);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+  const bend = _v2.copy(pole).addScaledVector(dir, -pole.dot(dir)).normalize();
+  const elbow = new THREE.Vector3().copy(start).addScaledVector(dir, a * cosA).addScaledVector(bend, a * sinA);
+  const upDir = elbow.clone().sub(start).normalize();
+  const endPos = new THREE.Vector3().copy(start).addScaledVector(dir, d);
+  const loDir = endPos.sub(elbow).normalize();
+  // Oberes Segment im Elternraum
+  const qU = new THREE.Quaternion().setFromUnitVectors(DOWN, upDir);
+  // kleine Drehung um die Längsachse, damit Ellbogen/Knie richtig zeigen
+  upper.quaternion.copy(qU);
+  const qL = new THREE.Quaternion().setFromUnitVectors(DOWN, loDir);
+  lower.quaternion.copy(qU.clone().invert().multiply(qL));
+  if (end) end.quaternion.identity();
+  return qL;
+}
+
+// ---------------- Aufbau ----------------
+export function createCharacter(team, seed = 0) {
+  const vars = VARIANTS[team];
+  const V = vars[seed % vars.length];
+  const top = V.top(), pants = V.pants();
+  const gloves = M.lea(V.gloves), boots = M.lea(V.boots), skin = M.skin(V.skin);
+
+  const root = new THREE.Group();
+  const body = new THREE.Group(); root.add(body);
+  const pelvis = new THREE.Group(); pelvis.position.y = 0.98; body.add(pelvis);
+  // Becken / Hose
+  part(pelvis, rbox(0.33, 0.2, 0.21, 0.07, 3), pants, 0, 0.0, 0);
+  part(pelvis, rbox(0.35, 0.05, 0.23, 0.02), M.web(team === 'T' ? 0x2a2620 : 0x101214), 0, 0.09, 0); // Gürtel
+  part(pelvis, rbox(0.05, 0.04, 0.02, 0.005), M.metal(), 0, 0.09, -0.118); // Schnalle
+
+  const legs = {};
+  for (const side of [-1, 1]) {
+    const thigh = new THREE.Group(); thigh.position.set(side * 0.095, -0.04, 0); pelvis.add(thigh);
+    part(thigh, cyl(0.088, 0.066, 0.45, 12), pants, 0, -0.225, 0);
+    part(thigh, sph(0.09, 12, 8), pants, 0, 0, 0);
+    part(thigh, rbox(0.04, 0.13, 0.11, 0.015), pants, side * 0.075, -0.24, 0.0); // Beintasche
+    const shin = new THREE.Group(); shin.position.y = -0.45; thigh.add(shin);
+    part(shin, cyl(0.064, 0.05, 0.42, 12), pants, 0, -0.21, 0);
+    part(shin, sph(0.066, 12, 8), pants, 0, 0, 0);
+    if (team === 'CT') part(shin, rbox(0.11, 0.13, 0.05, 0.02), M.rubber(), 0, -0.04, -0.055); // Knieschoner
+    const foot = new THREE.Group(); foot.position.y = -0.42; shin.add(foot);
+    part(foot, cyl(0.058, 0.062, 0.12, 12), boots, 0, -0.02, 0);
+    part(foot, rbox(0.11, 0.08, 0.27, 0.035, 3), boots, 0, -0.05, -0.055);
+    part(foot, rbox(0.115, 0.025, 0.28, 0.01), M.rubber(), 0, -0.085, -0.055);
+    legs[side] = { thigh, shin, foot };
+  }
+  if (team === 'CT') {
+    // Beinholster rechts
+    part(legs[1].thigh, rbox(0.06, 0.17, 0.12, 0.02), M.web(V.vest), 0.09, -0.2, 0);
+    part(legs[1].thigh, rbox(0.03, 0.07, 0.04, 0.01), M.plastic(0x1a1a1a), 0.1, -0.08, 0.02);
+  }
+
+  const spine = new THREE.Group(); spine.position.y = 0.09; pelvis.add(spine);
+  part(spine, rbox(0.31, 0.24, 0.19, 0.08, 3), top, 0, 0.1, 0);
+  const chest = new THREE.Group(); chest.position.y = 0.2; spine.add(chest);
+  part(chest, rbox(0.37, 0.3, 0.22, 0.09, 3), top, 0, 0.1, 0);
+  part(chest, sph(0.075, 12, 8), top, -0.18, 0.2, 0);
+  part(chest, sph(0.075, 12, 8), top, 0.18, 0.2, 0);
+  part(chest, cyl(0.05, 0.055, 0.1, 10), skin, 0, 0.29, 0); // Hals (unter Stoff)
+
+  // Weste / Brustgeschirr
+  if (team === 'CT') {
+    const vm = M.web(V.vest);
+    part(chest, rbox(0.34, 0.34, 0.06, 0.02), vm, 0, 0.08, -0.125);
+    part(chest, rbox(0.34, 0.36, 0.06, 0.02), vm, 0, 0.09, 0.125);
+    part(chest, rbox(0.4, 0.15, 0.25, 0.03), vm, 0, -0.03, 0);
+    for (const s of [-1, 1]) part(chest, rbox(0.07, 0.03, 0.26, 0.01), vm, s * 0.11, 0.255, 0);
+    for (let i = 0; i < 3; i++) part(chest, rbox(0.07, 0.11, 0.05, 0.012), vm, -0.09 + i * 0.09, -0.02, -0.17);
+    part(chest, rbox(0.06, 0.1, 0.045, 0.012), vm, 0.12, 0.13, -0.165);
+    part(chest, rbox(0.035, 0.09, 0.03, 0.008), M.plastic(0x101010), 0.13, 0.2, -0.17); // Funkgerät
+    part(chest, cyl(0.004, 0.004, 0.16, 4), M.plastic(0x0a0a0a), 0.13, 0.3, -0.17);
+    const pb = part(chest, new THREE.PlaneGeometry(0.28, 0.07), M.patch('POLIZEI'), 0, 0.17, 0.157);
+    pb.userData.part = false;
+    const pf = part(chest, new THREE.PlaneGeometry(0.17, 0.042), M.patch('POLIZEI'), -0.06, 0.15, -0.157, 0, Math.PI, 0);
+    pf.userData.part = false;
+    // Ellbogenschoner werden an den Armen gesetzt
+  } else {
+    const rm = M.web(V.rig);
+    for (const s of [-1, 1]) part(chest, rbox(0.06, 0.02, 0.28, 0.008), rm, s * 0.1, 0.24, 0, 0.0, 0, s * 0.15);
+    part(chest, rbox(0.33, 0.17, 0.07, 0.02), rm, 0, 0.0, -0.13);
+    for (let i = 0; i < 3; i++) part(chest, rbox(0.075, 0.16, 0.05, 0.015), rm, -0.09 + i * 0.09, 0.0, -0.175);
+    for (let i = 0; i < 3; i++) part(chest, rbox(0.045, 0.06, 0.02, 0.006), M.plastic(0x2a2a2a), -0.09 + i * 0.09, 0.095, -0.175); // Magazinspitzen
+    part(chest, rbox(0.36, 0.05, 0.24, 0.015), rm, 0, -0.08, 0);
+  }
+
+  // Kopf
+  const head = new THREE.Group(); head.position.y = 0.33; chest.add(head);
+  const headMat = V.head === 'shemagh' ? M.shemagh() : M.knit(V.headCol || 0x1a1a1a);
+  part(head, sph(0.105, 22, 16), headMat, 0, 0.1, 0.005, 0, 0, 0, 1, 1.17, 1.08);
+  part(head, cyl(0.055, 0.065, 0.1, 12), headMat, 0, -0.0, 0.01);
+  // Augenpartie (Haut) und Augen
+  const band = new THREE.SphereGeometry(0.1065, 20, 4, Math.PI * 0.5 + 0.55, Math.PI - 1.1, Math.PI * 0.43, Math.PI * 0.1);
+  part(head, band, skin, 0, 0.1, 0.005, 0, 0, 0, 1, 1.17, 1.08);
+  for (const s of [-1, 1]) {
+    part(head, sph(0.013, 8, 6), M.eye(), s * 0.037, 0.115, -0.106);
+    part(head, sph(0.0075, 8, 6), M.iris(), s * 0.037, 0.115, -0.118);
+  }
+  part(head, sph(0.022, 8, 6), headMat, 0, 0.085, -0.112, 0, 0, 0, 0.8, 1.1, 0.9); // Nase
+  if (V.head === 'shemagh') {
+    part(head, rbox(0.16, 0.2, 0.05, 0.02), headMat, 0, -0.04, 0.1, 0.3, 0, 0); // Tuchende hinten
+    part(head, new THREE.TorusGeometry(0.105, 0.025, 8, 20), headMat, 0, 0.19, 0.0, Math.PI / 2, 0, 0, 1, 1.1, 1); // Wickel
+  }
+  if (V.shades) {
+    for (const s of [-1, 1]) part(head, rbox(0.045, 0.028, 0.01, 0.006), M.lens(0x101010, 0.95), s * 0.037, 0.118, -0.126);
+    part(head, rbox(0.11, 0.008, 0.008, 0.003), M.metal(), 0, 0.128, -0.127);
+  }
+  if (team === 'CT') {
+    const hm = M.helmet(V.helmet);
+    part(head, new THREE.SphereGeometry(0.138, 26, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), hm, 0, 0.135, 0.01, 0, 0, 0, 1, 0.92, 1.1);
+    part(head, new THREE.TorusGeometry(0.137, 0.008, 6, 30), hm, 0, 0.13, 0.01, Math.PI / 2, 0, 0, 1, 1.1, 1);
+    for (const s of [-1, 1]) {
+      part(head, rbox(0.015, 0.03, 0.12, 0.005), M.plastic(0x222222), s * 0.138, 0.15, 0.0); // Schienen
+      part(head, cyl(0.05, 0.05, 0.035, 14), M.plastic(0x202020), s * 0.122, 0.085, 0.01, 0, 0, Math.PI / 2); // Gehörschutz
+    }
+    part(head, rbox(0.06, 0.04, 0.025, 0.008), M.plastic(0x202020), 0, 0.22, -0.135); // Montageplatte
+    if (V.eyes === 'goggles') {
+      part(head, new THREE.TorusGeometry(0.128, 0.012, 6, 28, Math.PI * 1.1), M.rubber(), 0, 0.12, 0.0, Math.PI / 2, 0, Math.PI * 0.95 + Math.PI / 2 - 0.15);
+      const lens = part(head, rbox(0.13, 0.045, 0.02, 0.012), M.lens(0xc8a040, 0.55), 0, 0.118, -0.128);
+      lens.userData.part = false;
+    } else if (V.eyes === 'visor') {
+      const vis = part(head, new THREE.SphereGeometry(0.15, 22, 10, Math.PI * 0.5 + 0.35, Math.PI - 0.7, Math.PI * 0.32, Math.PI * 0.3), M.lens(0x22303a, 0.45), 0, 0.12, 0.0, 0, 0, 0, 1, 1, 1.07);
+      vis.userData.part = false;
+    } else {
+      for (const s of [-1, 1]) { const l = part(head, rbox(0.048, 0.03, 0.01, 0.007), M.lens(0x333a40, 0.85), s * 0.038, 0.118, -0.127); l.userData.part = false; }
+    }
+  }
+
+  // Arme
+  const arms = {};
+  for (const side of [-1, 1]) {
+    const sh = new THREE.Group(); sh.position.set(side * 0.2, 0.2, 0); chest.add(sh);
+    const upper = new THREE.Group(); sh.add(upper);
+    part(upper, cyl(0.06, 0.05, 0.3, 12), top, 0, -0.15, 0);
+    part(upper, sph(0.062, 12, 8), top, 0, 0, 0);
+    if (team === 'T') part(upper, rbox(0.03, 0.08, 0.06, 0.01), M.web(V.rig), side * 0.055, -0.08, 0);
+    const lower = new THREE.Group(); lower.position.y = -0.3; upper.add(lower);
+    part(lower, cyl(0.05, 0.04, 0.27, 12), top, 0, -0.135, 0);
+    part(lower, sph(0.052, 12, 8), top, 0, 0, 0);
+    if (team === 'CT') part(lower, rbox(0.09, 0.09, 0.05, 0.02), M.rubber(), 0, -0.01, 0.045);
+    part(lower, cyl(0.042, 0.04, 0.06, 10), gloves, 0, -0.25, 0); // Handschuhstulpe
+    const hand = new THREE.Group(); hand.position.y = -0.28; lower.add(hand);
+    part(hand, rbox(0.04, 0.095, 0.085, 0.018), gloves, 0, -0.045, 0);
+    part(hand, rbox(0.045, 0.06, 0.075, 0.018), gloves, -side * 0.01, -0.1, -0.012, 0.6, 0, 0); // Finger gekrümmt
+    part(hand, rbox(0.03, 0.055, 0.03, 0.012), gloves, -side * 0.025, -0.04, -0.045, 0.4, 0, -side * 0.4); // Daumen
+    arms[side] = { sh, upper, lower, hand };
+  }
+
+  // Zielgruppe (Waffe)
+  const aim = new THREE.Group(); aim.position.set(0, 0.2, 0); chest.add(aim);
+  const gunHolder = new THREE.Group(); aim.add(gunHolder);
+
+  // Bombe auf dem Rücken / Entschärfungsset
+  const backpack = new THREE.Group(); chest.add(backpack); backpack.position.set(0, 0.06, 0.2);
+  for (let i = 0; i < 3; i++) part(backpack, rbox(0.07, 0.2, 0.06, 0.01), M.c4(), -0.075 + i * 0.075, 0, 0);
+  part(backpack, rbox(0.24, 0.035, 0.07, 0.005), M.tape(), 0, 0.05, 0);
+  part(backpack, rbox(0.24, 0.035, 0.07, 0.005), M.tape(), 0, -0.06, 0);
+  part(backpack, rbox(0.1, 0.06, 0.03, 0.008), M.plastic(0x222222), 0, 0, 0.04);
+  backpack.visible = false;
+  const kit = new THREE.Group(); pelvis.add(kit); kit.position.set(-0.17, 0.02, 0.06);
+  part(kit, rbox(0.07, 0.12, 0.12, 0.015), M.web(0x1a2638), 0, 0, 0);
+  kit.visible = false;
+
+  // Schmelzen für weniger Draw-Calls
+  bake(root);
+
+  const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: TX.muzzleSprite(), color: 0xffd090, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  flash.scale.set(0.35, 0.35, 1); flash.visible = false;
+  root.add(flash);
+
+  const ch = {
+    root, body, pelvis, spine, chest, head, aim, gunHolder, legs, arms, backpack, kit, flash,
+    gun: null, gunKey: null, gunType: null, phase: 0, deathT: 0, flashUntil: 0, flinch: 0, kick: 0,
+    setWeapon(id, silenced) {
+      const key = id ? id + (silenced ? 's' : '') : null;
+      if (key === this.gunKey) return;
+      this.gunKey = key;
+      gunHolder.clear();
+      this.gun = null;
+      if (!id) { this.gunType = null; return; }
+      const g = buildGun(id, { silenced, world: true });
+      g.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
+      gunHolder.add(g);
+      this.gun = g;
+      this.gunType = WEAPONS[id].type;
+      const t = this.gunType;
+      const pos = t === 'pistol' ? [0.0, -0.02, -0.4] : t === 'knife' ? [0.17, -0.2, -0.26] : t === 'grenade' ? [0.17, -0.12, -0.28] : t === 'c4' ? [0.0, -0.22, -0.3] : [0.065, -0.035, -0.17];
+      gunHolder.position.set(...pos);
+      gunHolder.rotation.set(t === 'knife' ? -0.9 : 0, 0, 0);
+    },
+    fire() { this.flashUntil = performance.now() + 50; this.kick = 1; },
+    hit() { this.flinch = 1; },
+    muzzleWorld(out) {
+      if (!this.gun) return root.getWorldPosition(out);
+      return this.gun.localToWorld(out.copy(this.gun.userData.muzzle));
+    },
+    update(ent, dt, now) {
+      root.position.copy(ent.pos);
+      root.rotation.y = ent.yaw;
+      if (!ent.alive) { this.updateDeath(ent, dt); return; }
+      this.deathT = 0;
+      body.rotation.set(0, 0, 0); body.position.set(0, 0, 0);
+      gunHolder.visible = true;
+      const c = ent.crouchAmt;
+      // Bewegung relativ zur Blickrichtung
+      const sp = Math.hypot(ent.vel.x, ent.vel.z);
+      const f = Math.min(1, sp / 5.5);
+      const cy = Math.cos(ent.yaw), sy = Math.sin(ent.yaw);
+      // Welt → lokal (Figur schaut nach -Z)
+      const lx = ent.vel.x * cy - ent.vel.z * sy, lz = ent.vel.x * sy + ent.vel.z * cy;
+      const ml = Math.hypot(lx, lz) || 1;
+      const mdx = lx / ml, mdz = lz / ml;
+      const stride = 0.7 + 0.25 * f;
+      if (ent.onGround) this.phase += (sp * dt * Math.PI) / stride;
+      const bob = Math.abs(Math.sin(this.phase)) * 0.035 * f;
+      pelvis.position.y = 0.98 - c * 0.4 - bob + (ent.onGround ? 0 : 0.02);
+      // Füße (IK)
+      for (const side of [-1, 1]) {
+        const L = legs[side];
+        const ph = this.phase + (side > 0 ? Math.PI : 0);
+        const swing = Math.sin(ph) * 0.32 * f;
+        const lift = Math.max(0, Math.cos(ph)) * 0.14 * f;
+        let tx = side * (0.11 + c * 0.04) + mdx * swing, tz = mdz * swing + (c > 0.5 && side > 0 ? 0.18 * c : -0.02 * c), ty = 0.085 + lift;
+        if (!ent.onGround) { ty = 0.3 + (side > 0 ? 0.08 : 0); tz = side > 0 ? 0.08 : -0.12; }
+        const start = new THREE.Vector3(L.thigh.position.x, L.thigh.position.y, 0);
+        const target = new THREE.Vector3(tx, ty - pelvis.position.y, tz);
+        const pole = new THREE.Vector3(side * 0.12, 0, -1);
+        const qL = solveIK(L.thigh, L.shin, null, start, target, 0.45, 0.42, pole);
+        // Fuß waagerecht halten
+        L.foot.quaternion.copy(qL).invert();
+      }
+      // Oberkörper
+      const twist = this.gunType && ['rifle', 'sniper', 'mg', 'smg', 'shotgun'].includes(this.gunType) ? -0.35 : 0;
+      const p = ent.pitch;
+      this.flinch = Math.max(0, this.flinch - dt * 5);
+      this.kick = Math.max(0, this.kick - dt * 12);
+      spine.rotation.set(c * 0.22 + p * 0.22 + this.flinch * 0.15, twist * 0.4, 0);
+      chest.rotation.set(p * 0.1, twist * 0.6, 0);
+      head.rotation.set(-c * 0.12 + p * 0.35, -twist, 0);
+      aim.rotation.order = 'YXZ';
+      aim.rotation.set(p * 0.68 - c * 0.22 - this.flinch * 0.15 + this.kick * 0.06, -twist, 0);
+      aim.position.z = this.kick * 0.03;
+      // Granatwurf / Nachladen
+      let reloadK = 0;
+      if (ent.reloadEnd > now) {
+        const def = ent.curDef();
+        const t = 1 - (ent.reloadEnd - now) / def.reload;
+        reloadK = Math.sin(Math.min(1, Math.max(0, t)) * Math.PI);
+        aim.rotation.x -= reloadK * 0.5;
+        aim.rotation.z = reloadK * 0.4;
+      } else aim.rotation.z = 0;
+      if (ent.throwAt && now < ent.throwAt + 0.3) aim.rotation.x += Math.sin(Math.min(1, (now - ent.throwAt + 0.25) * 2) * Math.PI) * 1.2;
+      root.updateMatrixWorld(true);
+      // Arme (IK) zu den Griffpunkten der Waffe
+      const g = this.gun;
+      for (const side of [-1, 1]) {
+        const A = arms[side];
+        let tgt;
+        if (g) {
+          const anchor = side > 0 ? g.userData.grip : g.userData.fore;
+          tgt = g.localToWorld(anchor.clone());
+          if (side < 0 && reloadK > 0.2) tgt = chest.localToWorld(new THREE.Vector3(-0.05, -0.05 - reloadK * 0.1, -0.2));
+        } else tgt = chest.localToWorld(new THREE.Vector3(side * 0.22, -0.35, -0.05));
+        chest.worldToLocal(tgt);
+        // Ziel ist das Handgelenk: etwas oberhalb des Griffs
+        tgt.y += 0.04;
+        const start = A.sh.position.clone();
+        const pole = new THREE.Vector3(side * 0.7, -1, 0.35);
+        const qL = solveIK(A.upper, A.lower, A.hand, start, tgt, 0.3, 0.28, pole);
+        void qL;
+      }
+      backpack.visible = !!ent.hasBomb;
+      kit.visible = !!ent.hasKit;
+      // Mündungsfeuer
+      if (performance.now() < this.flashUntil && g) {
+        flash.visible = true;
+        root.worldToLocal(this.muzzleWorld(flash.position));
+        flash.material.rotation = Math.random() * 6;
+      } else flash.visible = false;
+    },
+    updateDeath(ent, dt) {
+      this.deathT = Math.min(1, this.deathT + dt * 1.25);
+      const t = this.deathT;
+      const e1 = Math.min(1, t * 2.2), e2 = t * t * (3 - 2 * t);
+      const dir = ent.deathDir || 1;
+      gunHolder.visible = false;
+      flash.visible = false;
+      pelvis.position.y = 0.98 - e1 * 0.55 + e2 * 0.0;
+      body.rotation.set(dir * e2 * (Math.PI / 2 - 0.05), 0, (dir > 0 ? 0.2 : -0.2) * e2);
+      body.position.y = e2 * 0.12;
+      for (const side of [-1, 1]) {
+        const L = legs[side];
+        L.thigh.quaternion.setFromEuler(new THREE.Euler(-e1 * (dir > 0 ? 0.9 : 0.3) * (side > 0 ? 1 : 0.6), 0, side * 0.15 * e2));
+        L.shin.quaternion.setFromEuler(new THREE.Euler(e1 * (dir > 0 ? 1.4 : 0.5) * (side > 0 ? 1 : 0.7), 0, 0));
+        L.foot.quaternion.identity();
+        const A = arms[side];
+        A.upper.quaternion.setFromEuler(new THREE.Euler(-0.3 - e2 * 1.2 * dir, 0, side * (0.4 + e2 * 0.9)));
+        A.lower.quaternion.setFromEuler(new THREE.Euler(-0.3 - e2 * 0.5, 0, 0));
+      }
+      spine.rotation.set(-e2 * 0.2 * dir, 0, 0);
+      chest.rotation.set(0, 0, 0);
+      head.rotation.set(-e2 * 0.5 * dir, (Math.sin(ent.id) * 0.6) * e2, 0);
+    },
+    dispose() { root.parent && root.parent.remove(root); },
+  };
+  return ch;
+}

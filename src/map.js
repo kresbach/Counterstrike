@@ -47,7 +47,7 @@ setMany([[7, 7], [8, 7], [7, 8], [13, 10], [15, 15], [16, 15]], 'c');
 setMany([[12, 10], [12, 11], [5, 5], [6, 5]], 'C');
 setMany([[52, 27], [53, 27], [53, 28]], 'c');
 setMany([[50, 23]], 'C');
-setMany([[25, 29], [26, 29], [29, 27], [27, 44]], 'c');
+setMany([[25, 29], [26, 29], [29, 27], [31, 46]], 'c');
 setMany([[34, 30]], 'C');
 setMany([[24, 56], [25, 56], [30, 60]], 'c');
 setMany([[35, 59], [43, 58]], 'C');
@@ -56,7 +56,31 @@ setMany([[33, 11]], 'C');
 setMany([[5, 23], [12, 28], [6, 44]], 'c');
 setMany([[13, 28], [10, 34]], 'C');
 
-export const HEIGHTS = { '#': 6, D: 6, c: 0.9, C: 2.3, p: 0.5, '.': 0 };
+// Innenhöfe hinter niedrigen Mauern (nicht begehbar, aber einsehbar)
+rect(33, 40, 12, 9, 'g'); setMany([[32, 41], [32, 42], [32, 43], [32, 44], [32, 45], [32, 46], [32, 47]], 'w');
+rect(13, 41, 13, 11, 'g'); setMany([[26, 43], [26, 44], [26, 45], [26, 46], [26, 47], [26, 48], [26, 49]], 'w');
+// Fässer & Sandsäcke
+setMany([[47, 59], [53, 59], [4, 29], [17, 4], [53, 6], [36, 6], [34, 4], [21, 58]], 'b');
+setMany([[47, 18], [48, 18], [10, 15], [11, 15], [24, 12], [25, 12]], 'S');
+
+export const HEIGHTS = { '#': 6, D: 6, c: 0.9, C: 2.3, p: 0.5, '.': 0, g: 0, w: 2.6, b: 1.15, S: 1.0 };
+
+// Sichtbare Gebäudehöhen: Blöcke unterschiedlich hoch (wirkt wie einzelne Häuser)
+function hsh(x, z) { let h = (Math.imul(x, 374761393) + Math.imul(z, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+export const cellHeight = new Float32Array(W * H);
+for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
+  const ch = grid[z * W + x];
+  let hgt = HEIGHTS[ch];
+  if (ch === '#') hgt = 6 + [0, 1.5, 3, 1.5, 4.5, 0][Math.floor(hsh(Math.floor((x + 1) / 4), Math.floor((z + 2) / 5)) * 6)];
+  if (ch === 'D') hgt = 6;
+  cellHeight[z * W + x] = hgt;
+}
+// Überdachte Tunnelabschnitte
+export const ROOF_H = 3.4;
+export const roof = new Uint8Array(W * H);
+function roofRect(x, z, w, h) { for (let zz = z; zz < z + h; zz++) for (let xx = x; xx < x + w; xx++) roof[zz * W + xx] = 1; }
+roofRect(6, 32, 5, 9); roofRect(6, 43, 5, 10); roofRect(12, 36, 14, 3);
+export function roofAt(cx, cz) { return cx >= 0 && cz >= 0 && cx < W && cz < H && roof[cz * W + cx] === 1; }
 
 export function cellAt(cx, cz) {
   if (cx < 0 || cz < 0 || cx >= W || cz >= H) return '#';
@@ -64,7 +88,7 @@ export function cellAt(cx, cz) {
 }
 export function cellH(cx, cz) {
   if (cx < 0 || cz < 0 || cx >= W || cz >= H) return 100;
-  return HEIGHTS[grid[cz * W + cx]];
+  return cellHeight[cz * W + cx];
 }
 export function heightAtWorld(x, z) { return cellH(Math.floor(x / CELL), Math.floor(z / CELL)); }
 export const cellCenter = (cx, cz) => ({ x: (cx + 0.5) * CELL, z: (cz + 0.5) * CELL });
@@ -155,6 +179,11 @@ export function raycastWorld(ox, oy, oz, dx, dy, dz, maxDist) {
         return hitResult(ox, oy, oz, dx, dy, dz, th, [0, 1, 0], cx, cz);
       }
     }
+    if (roof[cz * W + cx] === 1 && cx >= 0 && cz >= 0 && cx < W && cz < H) {
+      const r = ROOF_H;
+      if (dy > 0 && y0 < r && y1 >= r) return hitResult(ox, oy, oz, dx, dy, dz, (r - oy) / dy, [0, -1, 0], cx, cz, false, 'roof');
+      if (dy < 0 && y0 > r + 0.4 && y1 <= r + 0.4) return hitResult(ox, oy, oz, dx, dy, dz, (r + 0.4 - oy) / dy, [0, 1, 0], cx, cz, false, 'roof');
+    }
     if (dy < 0 && y1 < 0) {
       const tf = -oy / dy;
       if (tf >= t - 1e-6) return hitResult(ox, oy, oz, dx, dy, dz, tf, [0, 1, 0], cx, cz, true);
@@ -165,8 +194,8 @@ export function raycastWorld(ox, oy, oz, dx, dy, dz, maxDist) {
   }
   return null;
 }
-function hitResult(ox, oy, oz, dx, dy, dz, t, n, cx, cz, floor = false) {
-  const ch = floor ? '.' : cellAt(cx, cz);
+function hitResult(ox, oy, oz, dx, dy, dz, t, n, cx, cz, floor = false, kind = null) {
+  const ch = kind === 'roof' ? 'r' : floor ? '.' : cellAt(cx, cz);
   const outside = cx <= 0 || cz <= 0 || cx >= W - 1 || cz >= H - 1;
   return {
     dist: t, x: ox + dx * t, y: oy + dy * t, z: oz + dz * t, nx: n[0], ny: n[1], nz: n[2],
@@ -183,11 +212,13 @@ export function lineOfSight(a, b) {
 
 export function pointInSolid(x, y, z) {
   if (y < 0) return true;
-  return cellH(Math.floor(x / CELL), Math.floor(z / CELL)) > y;
+  const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+  if (roofAt(cx, cz) && y >= ROOF_H && y <= ROOF_H + 0.4) return true;
+  return cellH(cx, cz) > y;
 }
 
 // ---------------- Wegfindung (A* auf Raster) ----------------
-export function walkable(cx, cz) { return cellH(cx, cz) <= 0.55; }
+export function walkable(cx, cz) { return cellH(cx, cz) <= 0.55 && cellAt(cx, cz) !== 'g'; }
 
 export function findPath(sx, sz, gx, gz) {
   let scx = Math.floor(sx / CELL), scz = Math.floor(sz / CELL);
