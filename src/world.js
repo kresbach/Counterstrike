@@ -5,6 +5,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { CELL } from './config.js';
 import { W, H, cellAt, cellH, SITES, roofAt, ROOF_H } from './map.js';
 import * as TX from './textures.js';
+import { weather } from './realism.js';
 
 // ---------------- Hilfen ----------------
 function hsh(a, b, c = 0) {
@@ -87,7 +88,7 @@ export function buildWorld(scene, quality) {
     plaster2: std(T.plaster[2], { vertexColors: true }), plaster3: std(T.plaster[3], { vertexColors: true }),
     stoneV: std(T.stone, { vertexColors: true }), doorV: std(T.door, { vertexColors: true, roughness: 0.8 }),
     flagV: std(T.flag, { vertexColors: true }),
-    sandF: std(T.sand, { vertexColors: true, roughness: 1 }), cobF: std(T.cobbles, { vertexColors: true, roughness: 0.88 }),
+    sandF: std(T.sand, { vertexColors: true, roughness: 1 }), cobF: std(T.cobbles, { vertexColors: true, roughness: 0.88, color: 0xd6ccb8 }),
     conF: std(T.concrete, { vertexColors: true }), grassF: std(T.grass, { vertexColors: true, roughness: 1 }),
     stone: std(T.stone), concrete: std(T.concrete), door: std(T.door, { roughness: 0.8 }),
     wood: std(T.crate[1], { roughness: 0.85 }), bark: std(T.bark),
@@ -99,7 +100,7 @@ export function buildWorld(scene, quality) {
     lamp: new THREE.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffc070, emissiveIntensity: 2.5 }),
     leaf: new THREE.MeshStandardMaterial({ map: TX.palmLeaf(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75 }),
     bush: new THREE.MeshStandardMaterial({ color: 0x4a562c, roughness: 0.85 }),
-    pot: new THREE.MeshStandardMaterial({ color: 0x9a5a3c, roughness: 0.9 }),
+    pot: new THREE.MeshStandardMaterial({ color: 0x8a5a42, roughness: 0.95 }),
     water: new THREE.MeshStandardMaterial({ color: 0x24443e, roughness: 0.05, metalness: 0.2 }),
     awnR: std(TX.awning('#b8382c', '#e9dfca'), { side: THREE.DoubleSide, roughness: 0.95 }),
     awnB: std(TX.awning('#2c5e8a', '#e9dfca'), { side: THREE.DoubleSide, roughness: 0.95 }),
@@ -110,6 +111,9 @@ export function buildWorld(scene, quality) {
   [0, 1, 2, 3].forEach((v) => { mats['plasterS' + v] = std(T.plaster[v]); });
   for (const k of ['plaster0', 'plaster1', 'plaster2', 'plaster3']) mats[k].normalScale.set(1.2, 1.2);
   mats.cobF.normalScale.set(1.4, 1.4);
+  for (const k of ['plaster0', 'plaster1', 'plaster2', 'plaster3', 'plasterS0', 'plasterS1', 'plasterS2', 'plasterS3', 'stoneV', 'stone', 'doorV', 'door', 'roofTop', 'concrete']) weather(mats[k], 'wall');
+  for (const k of ['sandF', 'cobF', 'conF', 'grassF', 'flagV']) weather(mats[k], 'ground');
+  for (const k of ['wood', 'burlap', 'bark', 'pot']) weather(mats[k], 'generic');
 
   const gb = {};
   const G = (k) => (gb[k] || (gb[k] = new GB()));
@@ -290,6 +294,7 @@ export function buildWorld(scene, quality) {
 
   // ---------- Kisten, Fässer, Sandsäcke (instanziert) ----------
   buildProps(scene, T, mats, quality);
+  buildGroundDetail(scene, T, paved, quality);
 
   // ---------- Höfe mit Palmen ----------
   buildGardens(scene, deco, mats);
@@ -445,9 +450,81 @@ function roofProp(deco, x, h, z, r) {
   }
 }
 
+// ---------------- Sandverwehungen, Geröll, Steine ----------------
+function buildGroundDetail(scene, T, paved, quality) {
+  const sandMat = weather(new THREE.MeshStandardMaterial({ map: T.sand.map, normalMap: T.sand.normalMap, roughness: 1, color: 0xc4b292 }), 'ground');
+  const rockMat = weather(new THREE.MeshStandardMaterial({ map: T.stone.map, normalMap: T.stone.normalMap, roughness: 0.95, color: 0xc8b89a }), 'generic');
+  const drift = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+  // Rand der Verwehung flach auslaufen lassen
+  { const p = drift.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setY(i, Math.pow(y, 1.6)); } drift.computeVertexNormals(); }
+  const rocks = [0, 1, 2].map((k) => {
+    const g = mergeVertices(new THREE.DodecahedronGeometry(1, 1).deleteAttribute('normal').deleteAttribute('uv'));
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const s = 0.75 + 0.45 * hsh(i, k, 77); p.setXYZ(i, p.getX(i) * s, p.getY(i) * s * 0.7, p.getZ(i) * s); }
+    g.computeVertexNormals();
+    // einfache UVs aus der Position
+    const uv = new Float32Array(p.count * 2);
+    for (let i = 0; i < p.count; i++) { uv[i * 2] = p.getX(i) * 0.5 + p.getZ(i) * 0.3; uv[i * 2 + 1] = p.getY(i) * 0.5; }
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    return g;
+  });
+  const drifts = [], stones = [[], [], []];
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), s = new THREE.Vector3();
+  const dense = quality === 'low' ? 0.4 : 1;
+  for (let cz = 1; cz < H - 1; cz++) for (let cx = 1; cx < W - 1; cx++) {
+    const ch = cellAt(cx, cz);
+    if (ch !== '.' || roofAt(cx, cz)) continue;
+    const sandy = !paved(cx, cz);
+    for (let d = 0; d < 4; d++) {
+      const nb = cellAt(cx + dirs[d][0], cz + dirs[d][1]);
+      if (!isWallCh(nb)) continue;
+      const nx = dirs[d][0], nz = dirs[d][1];
+      const wx = cx * CELL + CELL / 2 + nx * CELL / 2, wz = cz * CELL + CELL / 2 + nz * CELL / 2;
+      const tx = -nz, tz = nx;
+      if (sandy && hsh(cx, cz, 40 + d) < 0.7) {
+        const along = (hsh(cx, cz, 50 + d) - 0.5) * 1.0;
+        v.set(wx + tx * along - nx * 0.05, -0.02, wz + tz * along - nz * 0.05);
+        q.setFromEuler(e.set(0, Math.atan2(tx, tz), 0));
+        s.set(0.35 + hsh(cx, cz, 60 + d) * 0.3, 0.12 + hsh(cx, cz, 70 + d) * 0.2, 0.9 + hsh(cx, cz, 80 + d) * 0.9);
+        drifts.push(m.compose(v, q, s).clone());
+      }
+      // Geröll an der Wand
+      const n = Math.floor(hsh(cx, cz, 90 + d) * 4 * dense);
+      for (let i = 0; i < n; i++) {
+        const along = (hsh(cx + i, cz, 100 + d) - 0.5) * 1.8, off = 0.06 + hsh(cx, cz + i, 110 + d) * 0.3;
+        const r = 0.03 + Math.pow(hsh(i, cx, cz + d), 2) * 0.12;
+        v.set(wx + tx * along - nx * off, r * 0.25, wz + tz * along - nz * off);
+        q.setFromEuler(e.set(hsh(i, cz, 1) * 6, hsh(i, cx, 2) * 6, 0));
+        s.setScalar(r);
+        stones[i % 3].push(m.compose(v, q, s).clone());
+      }
+    }
+    // verstreute Kiesel im Sand
+    const k = Math.floor(hsh(cx, cz, 120) * (sandy ? 5 : 2) * dense);
+    for (let i = 0; i < k; i++) {
+      const r = 0.015 + Math.pow(hsh(cx, i, cz), 3) * 0.07;
+      v.set(cx * CELL + hsh(cx, cz, 130 + i) * CELL, r * 0.2, cz * CELL + hsh(cx, cz, 140 + i) * CELL);
+      q.setFromEuler(e.set(hsh(i, cz, 3) * 6, hsh(i, cx, 4) * 6, 0));
+      s.setScalar(r);
+      stones[(i + cx) % 3].push(m.compose(v, q, s).clone());
+    }
+  }
+  const addInst = (geo, mat, list, shadow) => {
+    if (!list.length) return;
+    const im = new THREE.InstancedMesh(geo, mat, list.length);
+    list.forEach((mm, i) => im.setMatrixAt(i, mm));
+    im.receiveShadow = true; im.castShadow = shadow;
+    im.computeBoundingSphere();
+    scene.add(im);
+  };
+  addInst(drift, sandMat, drifts, false);
+  rocks.forEach((g, i) => addInst(g, rockMat, stones[i], quality === 'ultra'));
+}
+
 // ---------------- Kisten, Fässer, Sandsäcke ----------------
 function buildProps(scene, T, mats, quality) {
-  const crateMats = T.crate.map((t) => new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughness: 0.85 }));
+  const crateMats = T.crate.map((t) => weather(new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughness: 0.85 }), 'generic'));
   const gLow = new RoundedBoxGeometry(0.97, 0.9, 0.97, 2, 0.015);
   const gTall = new RoundedBoxGeometry(0.97, 1.15, 0.97, 2, 0.015);
   const inst = new Map();

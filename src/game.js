@@ -9,14 +9,14 @@ import { Entity } from './entity.js';
 import { BotBrain } from './bot.js';
 import { createCharacter } from './characters.js';
 import { ViewModel, buildGun } from './guns.js';
-import { createSky, makeEnvironment, createLights, createComposer, createDust } from './env.js';
+import { createSky, makeEnvironment, createLights, createComposer, createDust, SUN_DIR } from './env.js';
 import { setAnisotropy } from './textures.js';
 import { buildWorld } from './world.js';
 import { Effects } from './effects.js';
 import { HUD } from './hud.js';
 import { Sound } from './audio.js';
 
-const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3();
+const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 const HIT_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 };
 
 export class Game {
@@ -91,7 +91,9 @@ export class Game {
       const n = o.size - (t === team ? 1 : 0);
       for (let i = 0; i < n; i++) {
         const e = new Entity(this, 'BOT ' + names.pop(), t, true);
-        e.brain = new BotBrain(e, this, o.difficulty);
+        const lv = o.difficulty === 'gemischt' ? ['leicht', 'normal', 'schwer'][i % 3] : o.difficulty;
+        e.brain = new BotBrain(e, this, lv);
+        e.skill = e.brain.sk;
         this.entities.push(e);
       }
     }
@@ -302,6 +304,14 @@ export class Game {
     const T = e.team === 'T';
     const rifle = T ? 'ak47' : 'm4a1';
     const r = Math.random();
+    const smart = e.skill ? e.skill.buy : 0.8;
+    // Einfache Bots kaufen oft unpassend (zufällige Waffe, keine Weste)
+    if (Math.random() > smart && e.money >= 1500 && !e.primary) {
+      const opts = ['m3', 'xm1014', 'mp5', 'p90', 'ump45', 'scout', T ? 'mac10' : 'tmp', T ? 'galil' : 'famas', 'm249', T ? 'g3sg1' : 'sg550'];
+      for (let k = 0; k < 4 && !e.primary; k++) { const id = opts[Math.floor(Math.random() * opts.length)]; if (e.money >= WEAPONS[id].price) this.buy(e, id); }
+      e.select(e.bestSlot(), true);
+      return;
+    }
     const priceOf = (id) => (WEAPONS[id] || EQUIP[id]).price;
     const pistolRound = this.roundNum === 1 || this.roundNum === ROUND.halftime + 1;
     if (!e.primary) {
@@ -975,11 +985,21 @@ export class Game {
     Sound.setListener(cam.position.x, cam.position.y, cam.position.z, v ? v.yaw : 0);
     const showVm = !!(v && !(v.zoom && v.curDef().type === 'sniper'));
     if (showVm) {
+      // Licht der Ego-Waffe an die Welt anpassen: Sonnenrichtung relativ zur Kamera, Schatten von Wänden/Dächern
+      const eye = v.eye(tmpA);
+      const sh = raycastWorld(eye.x, eye.y, eye.z, SUN_DIR.x, SUN_DIR.y, SUN_DIR.z, 80);
+      const lit = sh && !sh.sky ? 0 : 1;
+      this.vmLit = (this.vmLit ?? lit) + (lit - (this.vmLit ?? lit)) * Math.min(1, dt * 5);
+      const vm = this.viewmodel;
+      vm.sun.position.copy(SUN_DIR).applyQuaternion(tmpQ.copy(cam.quaternion).invert());
+      vm.sun.intensity = 0.25 + 2.4 * this.vmLit;
+      vm.hemi.intensity = 0.75 + 0.35 * this.vmLit;
       this.viewmodel.setWeapon(v);
       this.viewmodel.update(dt, v, this.now, this.mouseDX, this.mouseDY);
     }
     if (this.post) {
       this.post.vm.enabled = showVm;
+      this.post.grade.uniforms.time.value = this.now;
       this.post.composer.render(dt);
     } else {
       this.renderer.clear();

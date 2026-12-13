@@ -10,6 +10,8 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: "Trebuchet MS", "Segoe UI", Arial, sans-serif; color: #f0e6d0; user-select: none; }
   canvas#view { display: block; width: 100vw; height: 100vh; }
   .hidden { display: none !important; }
+  .lvl { font-size: 10px; padding: 1px 5px; border-radius: 3px; margin-left: 6px; vertical-align: 1px; opacity: .85; }
+  .lvl-leicht { background: #3d6b35; } .lvl-normal { background: #8a6a24; } .lvl-schwer { background: #8a2a22; }
   #loading { z-index: 60; background: rgba(12,10,8,0.92); }
   .loadbox { width: 420px; text-align: center; color: #e8dcc4; font-size: 15px; letter-spacing: .5px; }
   .loadtrack { margin-top: 12px; height: 6px; background: rgba(255,255,255,.12); border-radius: 3px; overflow: hidden; }
@@ -126,7 +128,7 @@
     <div class="sub">Taktik-Shooter · Karte „Oase“ · Angreifer gegen Verteidiger mit Bots</div>
     <div class="opt"><label>Team</label><div class="seg" id="optTeam"><button data-v="T">Terroristen</button><button data-v="CT">Antiterror</button><button data-v="auto" class="on">Automatisch</button></div></div>
     <div class="opt"><label>Spieler pro Team</label><div class="seg" id="optSize"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5" class="on">5</button></div></div>
-    <div class="opt"><label>Bot-Schwierigkeit</label><div class="seg" id="optDiff"><button data-v="leicht">Leicht</button><button data-v="normal" class="on">Normal</button><button data-v="schwer">Schwer</button></div></div>
+    <div class="opt"><label>Bot-Schwierigkeit</label><div class="seg" id="optDiff"><button data-v="leicht">Einfach</button><button data-v="normal" class="on">Mittel</button><button data-v="schwer">Schwer</button><button data-v="gemischt">Gemischt</button></div></div>
     <div class="opt"><label>Mausempfindlichkeit</label><input type="range" id="optSens" min="0.3" max="4" step="0.05" value="1.4"><span id="sensv">1.40</span></div>
     <div class="opt"><label>Lautstärke</label><input type="range" id="optVol" min="0" max="1" step="0.05" value="0.6"></div>
     <div class="opt"><label>Grafik</label><div class="seg" id="optGfx"><button data-v="low">Schnell</button><button data-v="high" class="on">Schön</button><button data-v="ultra">Ultra</button></div></div>

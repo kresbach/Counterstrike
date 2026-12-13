@@ -18,7 +18,7 @@ function woodTexture() {
     const ring = Math.sin((v * 22 + n * 6 + TX.fbm(u, v, 8, 2, 402) * 1.5) * Math.PI) * 0.5 + 0.5;
     const k = 0.55 + 0.3 * ring + 0.15 * TX.fbm(u, v, 32, 2, 403);
     const i = (y * W + x) * 4;
-    img.data[i] = 120 * k + 18; img.data[i + 1] = 62 * k + 10; img.data[i + 2] = 30 * k + 6; img.data[i + 3] = 255;
+    img.data[i] = 96 * k + 22; img.data[i + 1] = 58 * k + 14; img.data[i + 2] = 34 * k + 9; img.data[i + 3] = 255;
   }
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
@@ -38,14 +38,58 @@ function grainTexture() {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(30, 30);
   return t;
 }
+// Gebrauchsspuren: helle Kratzer, abgegriffene Stellen, Schmutzflecken (Grundwert ~0.8, Material-Farbe wird ausgeglichen)
+function wearTextures() {
+  const S = 512;
+  const c = document.createElement('canvas'); c.width = S; c.height = S;
+  const g = c.getContext('2d');
+  const img = g.createImageData(S, S);
+  const r = document.createElement('canvas'); r.width = S; r.height = S;
+  const gr = r.getContext('2d');
+  const rimg = gr.createImageData(S, S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S;
+    const n = TX.fbm(u, v, 6, 4, 501), dirt = TX.fbm(u, v, 3, 3, 502);
+    let val = 200 + (n - 0.5) * 30;
+    let rough = 160 + (n - 0.5) * 60;
+    // abgegriffene, glattere Bereiche
+    const worn = TX.fbm(u, v, 4, 3, 503);
+    if (worn > 0.62) { val += (worn - 0.62) * 140; rough -= (worn - 0.62) * 260; }
+    if (dirt > 0.6) { val -= (dirt - 0.6) * 160; rough += (dirt - 0.6) * 200; }
+    const i = (y * S + x) * 4;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.max(0, Math.min(255, val)); img.data[i + 3] = 255;
+    rimg.data[i] = rimg.data[i + 1] = rimg.data[i + 2] = Math.max(20, Math.min(255, rough)); rimg.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  gr.putImageData(rimg, 0, 0);
+  // feine Kratzer
+  for (const [ctx, col] of [[g, 'rgba(255,255,255,0.55)'], [gr, 'rgba(40,40,40,0.6)']]) {
+    ctx.strokeStyle = col; ctx.lineWidth = 0.7;
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let k = 0; k < 260; k++) {
+      const x = rnd() * S, y = rnd() * S, a = rnd() * 6.28, l = 4 + rnd() * 30;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke();
+    }
+  }
+  const map = new THREE.CanvasTexture(c), rmap = new THREE.CanvasTexture(r);
+  map.colorSpace = THREE.SRGBColorSpace;
+  for (const t of [map, rmap]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(7, 7); t.anisotropy = 8; }
+  return { map, rmap };
+}
 function mats() {
   if (MAT) return MAT;
   const grain = grainTexture();
-  const S = (o) => new THREE.MeshStandardMaterial(o);
+  const wear = wearTextures();
+  // Grundfarbe aufhellen, weil die Gebrauchsspuren-Textur im Mittel ~0.8 beträgt
+  const S = (o) => {
+    if (o.roughnessMap === grain) { o.map = wear.map; o.roughnessMap = wear.rmap; o.color = new THREE.Color(o.color).multiplyScalar(1.3); o.roughness = Math.min(1, o.roughness / 0.63); }
+    return new THREE.MeshStandardMaterial(o);
+  };
   MAT = {
     steel: S({ color: 0x3c3f44, metalness: 0.8, roughness: 0.38, roughnessMap: grain }),
     parker: S({ color: 0x45463f, metalness: 0.6, roughness: 0.55, roughnessMap: grain }),
-    blued: S({ color: 0x2a2e36, metalness: 0.85, roughness: 0.32 }),
+    blued: S({ color: 0x2a2e36, metalness: 0.85, roughness: 0.32, roughnessMap: grain }),
     poly: S({ color: 0x232325, metalness: 0.0, roughness: 0.6, roughnessMap: grain }),
     polyLight: S({ color: 0x2c2d2f, metalness: 0.05, roughness: 0.55, roughnessMap: grain }),
     olive: S({ color: 0x4c5638, metalness: 0.0, roughness: 0.6, roughnessMap: grain }),
@@ -928,7 +972,7 @@ export class ViewModel {
     if (id === 'elite') this.base.set(0.0, -0.125, -0.38);
     this.baseRot = T === 'knife' ? new THREE.Euler(0.15, 0.25, 0.1) : T === 'grenade' ? new THREE.Euler(0.2, 0.2, 0) : new THREE.Euler(0, 0.035, 0);
     // Schulterpunkte relativ zur Kamera
-    this.shR = new THREE.Vector3(0.26, -0.55, 0.05);
+    this.shR = T === 'grenade' || T === 'knife' ? new THREE.Vector3(0.3, -0.85, -0.2) : new THREE.Vector3(0.26, -0.55, 0.05);
     this.shL = new THREE.Vector3(-0.12, -0.58, -0.1);
     if (T === 'pistol' && id !== 'elite') this.shL.set(-0.05, -0.58, 0.0);
     if (id === 'elite') { this.shR.set(0.22, -0.56, 0.0); this.shL.set(-0.22, -0.56, 0.0); }

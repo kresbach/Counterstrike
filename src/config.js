@@ -52,9 +52,12 @@ export const BOT_NAMES = [
 ];
 
 export const DIFFICULTY = {
-  leicht: { reaction: 0.65, turn: 4.5, error: 0.09, head: 0.1, comp: 0.3, fov: 0.9 },
-  normal: { reaction: 0.38, turn: 8, error: 0.055, head: 0.3, comp: 0.6, fov: 1.05 },
-  schwer: { reaction: 0.22, turn: 13, error: 0.03, head: 0.55, comp: 0.85, fov: 1.2 },
+  // reaction: Reaktionszeit (s), turn: Drehgeschwindigkeit, error: Zielfehler, head: Kopfschuss-Neigung,
+  // comp: Rückstoßausgleich, fov: halber Sichtwinkel, nade: Granaten-Neigung, hear: reagiert auf Geräusche,
+  // strafe: weicht im Kampf seitlich aus, burst: Feuerstoß-Disziplin, buy: kauft sinnvoll
+  leicht: { key: 'leicht', label: 'Einfach', short: 'E', reaction: 0.8, turn: 3.6, error: 0.12, head: 0.04, comp: 0.15, fov: 0.85, nade: 0.2, hear: 0.35, strafe: false, burst: 1.8, buy: 0.4 },
+  normal: { key: 'normal', label: 'Mittel', short: 'M', reaction: 0.42, turn: 7.5, error: 0.055, head: 0.28, comp: 0.6, fov: 1.05, nade: 0.6, hear: 0.8, strafe: true, burst: 1, buy: 0.8 },
+  schwer: { key: 'schwer', label: 'Schwer', short: 'S', reaction: 0.2, turn: 14, error: 0.024, head: 0.6, comp: 0.9, fov: 1.25, nade: 1, hear: 1, strafe: true, burst: 0.75, buy: 1 },
 };
 
 export const TEAM_NAME = { T: 'Terroristen', CT: 'Antiterroreinheit' };

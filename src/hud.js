@@ -126,7 +126,7 @@ export class HUD {
     // Zielname
     const tn = g.aimedEntity;
     if (tn) {
-      this.el.targetname.innerHTML = tn.team === p.team ? `<span class="${tn.team === 'T' ? 'tc' : 'ctc'}">Teamkamerad: ${tn.name} · ${Math.ceil(tn.hp)} HP</span>` : `<span style="color:#ff6a4a">Gegner: ${tn.name}</span>`;
+      this.el.targetname.innerHTML = tn.team === p.team ? `<span class="${tn.team === 'T' ? 'tc' : 'ctc'}">Teamkamerad: ${tn.name} · ${Math.ceil(tn.hp)} HP</span>` : `<span style="color:#ff6a4a">Gegner: ${tn.name}${tn.skill ? ' (' + tn.skill.label + ')' : ''}</span>`;
     } else this.el.targetname.textContent = '';
     this.drawRadar(ve);
     this.el.radarlabel.textContent = g.locationName(ve.pos);
@@ -218,7 +218,7 @@ export class HUD {
     const g = this.g;
     const tbl = (team) => {
       const list = g.entities.filter((e) => e.team === team).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-      const rows = list.map((e) => `<tr class="${e.alive ? '' : 'dead'} ${e === g.player ? 'me' : ''}"><td>${e.name}${e.hasBomb && g.player.team === 'T' ? ' 💣' : ''}</td><td>${e.alive ? '' : 'TOT'}</td><td>${e.kills}</td><td>${e.deaths}</td><td>${team === g.player.team ? '$' + e.money : ''}</td></tr>`).join('');
+      const rows = list.map((e) => `<tr class="${e.alive ? '' : 'dead'} ${e === g.player ? 'me' : ''}"><td>${e.name}${e.skill ? ` <span class="lvl lvl-${e.skill.key}">${e.skill.label}</span>` : ''}${e.hasBomb && g.player.team === 'T' ? ' 💣' : ''}</td><td>${e.alive ? '' : 'TOT'}</td><td>${e.kills}</td><td>${e.deaths}</td><td>${team === g.player.team ? '$' + e.money : ''}</td></tr>`).join('');
       return `<h3 class="${team === 'T' ? 'tc' : 'ctc'}">${team === 'T' ? 'Terroristen' : 'Antiterroreinheit'} – ${g.score[team]}</h3><table><tr><th>Name</th><th></th><th>Kills</th><th>Tode</th><th>Geld</th></tr>${rows}</table>`;
     };
     this.el.board.innerHTML = tbl('T') + tbl('CT') + `<div style="opacity:.6;font-size:12px">Runde ${g.roundNum} · Gewonnen hat, wer zuerst ${ROUND.winRounds} Runden holt · Seitenwechsel nach ${ROUND.halftime} Runden</div>`;

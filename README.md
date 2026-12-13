@@ -16,12 +16,13 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
 - Rückstoß- und Streuungsmodell (Bewegung, Sprung, Ducken, Dauerfeuer), Trefferzonen (Kopf ×4), Weste/Helm, Durchschuss durch Kisten und Holztore
 - Geldsystem mit Kill-Prämien, Sieg-/Niederlagenbonus, Kaufmenü (B) in der Kaufzone
 - Bombe legen (E) auf A/B, entschärfen (E, 10 s, mit Set 5 s), 35 s Zünder
-- Bots mit drei Schwierigkeitsstufen: Routenplanung (A*), Teamtaktik (Plätze halten, Rotieren, Bombe holen), Gehör, Granaten
+- Bots in drei Stufen – Einfach, Mittel, Schwer – oder „Gemischt“ (jeder Bot mit eigener Stufe, sichtbar in der Punkteliste). Die Stufen unterscheiden sich in Reaktionszeit, Treffsicherheit, Kopfschüssen, Rückstoßkontrolle, Sichtfeld, Gehör, Ausweichen, Granateneinsatz und Kaufverhalten. Außerdem: Routenplanung (A*), Teamtaktik (Plätze halten, Rotieren, Bombe holen), Gehör, Granaten
 - Radar, Killfeed, Punkteliste (Tab), Zuschauermodus nach dem Tod, Seitenwechsel nach 15 Runden, Sieg mit 16 Runden
 - Alle Grafiken und Sounds werden prozedural erzeugt (keine externen Assets)
 - PBR-Grafik: prozedurale Texturen mit Normal-Maps, Himmel mit Wolken, Umgebungsreflexionen, weiche Schatten, Bloom, SMAA, auf „Ultra“ zusätzlich Umgebungsverdeckung (GTAO) und MSAA
 - Figuren mit Gelenkskelett und IK: Terroristen (Sturmhaube oder Kufiya, Tarnhose, Brustgeschirr) und Polizei-SEK (Helm mit Gehörschutz, Schutzbrille, Plattenträger mit „POLIZEI“-Aufnähern, Knieschoner)
 - Detaillierte Waffenmodelle mit beweglichen Teilen (Magazin, Spannhebel, Pumpe, Kammerstängel), Ego-Ansicht mit Händen, Hülsenauswurf und Nachladeanimationen
+- Verwitterung per Shader (Schmutz am Wandfuß, Laufspuren, großflächige Farbvariation), Sandverwehungen, Geröll und Kiesel, Farbkorrektur mit Vignette und Filmkorn, Gebrauchsspuren auf Waffen
 - Grafikstufen: Schnell / Schön / Ultra
 
 ## Steuerung
@@ -44,4 +45,4 @@ npm run dev     # baut bei Änderungen neu
 ```
 
 Quellcode in `src/` (Three.js + esbuild): `map.js` (Karte, Raycast, Wegfindung), `weapons.js`, `entity.js` (Bewegung/Waffen),
-`bot.js` (KI), `game.js` (Runden, Treffer, Bombe), `hud.js`, `world.js` (Karte), `textures.js` (Texturen), `env.js` (Himmel, Licht, Nachbearbeitung), `characters.js` (Figuren), `guns.js` (Waffen & Ego-Ansicht), `effects.js`, `audio.js`.
+`bot.js` (KI), `game.js` (Runden, Treffer, Bombe), `hud.js`, `world.js` (Karte), `textures.js` (Texturen), `env.js` (Himmel, Licht, Nachbearbeitung), `realism.js` (Verwitterung, Farbkorrektur), `characters.js` (Figuren), `guns.js` (Waffen & Ego-Ansicht), `effects.js`, `audio.js`.

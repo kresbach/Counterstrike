@@ -302,7 +302,7 @@ export const doorWood = () => cached('doorwood', () => {
 
 export const paintedMetal = (hex) => cached('metal' + hex, () => {
   const S = 256, im = new Img(S);
-  const c = new THREE.Color(hex);
+  const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
     const n = fbm(u, v, 8, 4, 120), rust = fbm(u, v, 6, 5, 121), sc = fbm(u * 0.2, v * 3, 8, 3, 122);
     let r = c.r * (0.9 + 0.15 * n), g = c.g * (0.9 + 0.15 * n), b = c.b * (0.9 + 0.15 * n);
@@ -317,7 +317,7 @@ export const paintedMetal = (hex) => cached('metal' + hex, () => {
 
 export const awning = (c1, c2) => cached('awn' + c1 + c2, () => {
   const S = 256, im = new Img(S);
-  const a = new THREE.Color(c1), b = new THREE.Color(c2);
+  const a = new THREE.Color().setStyle(c1, THREE.LinearSRGBColorSpace), b = new THREE.Color().setStyle(c2, THREE.LinearSRGBColorSpace);
   im.each((x, y, u, v, i) => {
     const s = Math.floor(u * 8) % 2 ? a : b;
     const weave = 0.92 + 0.08 * ((x + y) % 2) + 0.08 * fbm(u, v, 32, 2, 130);
@@ -402,7 +402,7 @@ export const camo = (kind) => cached('camo' + kind, () => {
 
 export const fabric = (hex, rough = 1) => cached('fab' + hex, () => {
   const S = 256, im = new Img(S);
-  const c = new THREE.Color(hex);
+  const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
     const w = fabricWeave(x, y, u, v, 180) * (0.92 + 0.12 * fbm(u, v, 6, 3, 181));
     // Nähte
@@ -414,7 +414,7 @@ export const fabric = (hex, rough = 1) => cached('fab' + hex, () => {
 
 export const knit = (hex) => cached('knit' + hex, () => {
   const S = 256, im = new Img(S);
-  const c = new THREE.Color(hex);
+  const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
     const rib = Math.abs(Math.sin(u * Math.PI * 48));
     const st = Math.abs(Math.sin((v * 64 + (Math.floor(u * 48) % 2) * 0.5) * Math.PI));
@@ -427,20 +427,21 @@ export const knit = (hex) => cached('knit' + hex, () => {
 export const shemagh = () => cached('shemagh', () => {
   const S = 256, im = new Img(S);
   im.each((x, y, u, v, i) => {
-    const gx = Math.floor(u * 16), gy = Math.floor(v * 16);
-    const fx = u * 16 - gx, fy = v * 16 - gy;
+    const gx = Math.floor(u * 32), gy = Math.floor(v * 32);
+    const fx = u * 32 - gx, fy = v * 32 - gy;
     const line = fx < 0.25 || fy < 0.25;
     const red = line && ((gx + gy) % 2 === 0 || (fx < 0.25 && fy < 0.25));
     const w = fabricWeave(x, y, u, v, 190);
-    if (red) im.set(i, 0.55 * w, 0.12 * w, 0.12 * w, 0.55);
-    else im.set(i, 0.86 * w, 0.83 * w, 0.76 * w, 0.5);
+    const dirt = 0.85 + 0.15 * fbm(u, v, 4, 3, 191);
+    if (red) im.set(i, 0.5 * w * dirt, 0.15 * w * dirt, 0.13 * w * dirt, 0.55);
+    else im.set(i, 0.8 * w * dirt, 0.76 * w * dirt, 0.67 * w * dirt, 0.5);
   });
   return im.textures(1.5);
 });
 
 export const webbing = (hex) => cached('web' + hex, () => {
   const S = 256, im = new Img(S);
-  const c = new THREE.Color(hex);
+  const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
     const row = v * 8 - Math.floor(v * 8);
     const strap = row > 0.15 && row < 0.6;
@@ -454,7 +455,7 @@ export const webbing = (hex) => cached('web' + hex, () => {
 
 export const leather = (hex) => cached('lea' + hex, () => {
   const S = 256, im = new Img(S);
-  const c = new THREE.Color(hex);
+  const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
     const n = fbm(u, v, 24, 4, 210), n2 = fbm(u, v, 4, 3, 211);
     const q = 0.8 + 0.25 * n + 0.15 * n2;
@@ -465,7 +466,7 @@ export const leather = (hex) => cached('lea' + hex, () => {
 
 export const skin = (hex) => cached('skin' + hex, () => {
   const S = 128, im = new Img(S);
-  const c = new THREE.Color(hex);
+  const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
     const n = fbm(u, v, 16, 3, 220);
     const q = 0.93 + 0.12 * n;

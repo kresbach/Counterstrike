@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { createGradePass } from './realism.js';
 
 export const SUN_DIR = new THREE.Vector3(0.55, 0.72, 0.42).normalize();
 
@@ -114,9 +115,16 @@ export function createComposer(renderer, scene, camera, vmScene, vmCamera, quali
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   if (quality !== 'ultra') composer.addPass(new SMAAPass(size.x, size.y));
+  const grade = createGradePass();
+  grade.uniforms.res.value.set(size.x, size.y);
+  composer.addPass(grade);
   return {
-    composer, vm, gtao,
-    setSize(w, h) { composer.setSize(w, h); if (gtao) gtao.setSize(w * renderer.getPixelRatio(), h * renderer.getPixelRatio()); },
+    composer, vm, gtao, grade,
+    setSize(w, h) {
+      composer.setSize(w, h);
+      if (gtao) gtao.setSize(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
+      grade.uniforms.res.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
+    },
   };
 }
 

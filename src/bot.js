@@ -43,7 +43,7 @@ export class BotBrain {
   hear(pos) {
     if (this.target) return;
     this.heard = { pos: pos.clone(), t: this.g.now };
-    if (Math.random() < 0.8) { this.lookAt = new THREE.Vector3(pos.x, pos.y + 1.4, pos.z); this.lookUntil = this.g.now + rand(1, 2.2); }
+    if (Math.random() < this.sk.hear) { this.lookAt = new THREE.Vector3(pos.x, pos.y + 1.4, pos.z); this.lookUntil = this.g.now + rand(1, 2.2); }
   }
 
   update(dt) {
@@ -87,8 +87,8 @@ export class BotBrain {
           if (now >= this.pauseUntil) {
             if (e.spray < this.burstLen) inp.fire = true;
             else {
-              this.pauseUntil = now + (dist > 22 ? rand(0.3, 0.5) : dist > 10 ? rand(0.18, 0.3) : 0.05);
-              this.burstLen = dist > 22 ? Math.round(rand(2, 4)) : dist > 10 ? Math.round(rand(4, 8)) : 30;
+              this.pauseUntil = now + (dist > 22 ? rand(0.3, 0.5) : dist > 10 ? rand(0.18, 0.3) : 0.05) / this.sk.burst;
+              this.burstLen = Math.round((dist > 22 ? rand(2, 4) : dist > 10 ? rand(4, 8) : 30) * this.sk.burst);
             }
           }
         } else {
@@ -106,7 +106,7 @@ export class BotBrain {
         else if (dist > 25 && Math.random() < 0.01) this.crouchUntil = now + rand(1, 3);
       } else {
         if (now > this.strafeUntil) { this.strafeDir = Math.random() < 0.5 ? -1 : 1; this.strafeUntil = now + rand(0.3, 0.8); }
-        inp.s = this.strafeDir;
+        inp.s = this.sk.strafe ? this.strafeDir : 0;
         if (this.sk === DIFFICULTY.leicht) inp.f = 0.5;
         inp.crouch = false;
       }
@@ -208,7 +208,7 @@ export class BotBrain {
         this.lookAt = this.lastSeen.clone().setY(this.lastSeen.y + 1.5); this.lookUntil = now + 1.5;
       }
       // Granate auf zuletzt gesehene Position
-      if (!this.throwPlan && this.lastSeen && now - this.lastSeenTime > 0.8 && now - this.lastSeenTime < 4 && Math.random() < 0.08) {
+      if (!this.throwPlan && this.lastSeen && now - this.lastSeenTime > 0.8 && now - this.lastSeenTime < 4 && Math.random() < 0.13 * this.sk.nade) {
         const d = e.pos.distanceTo(this.lastSeen);
         const type = e.nades.he > 0 ? 'he' : e.nades.flash > 0 && d > 8 ? 'flash' : null;
         if (type && d > 6 && d < 28) this.throwPlan = { type, target: this.lastSeen.clone(), until: now + 2.5 };
