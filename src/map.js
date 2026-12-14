@@ -9,7 +9,8 @@ export const grid = new Array(W * H).fill('#');
 export const cellHeight = new Float32Array(W * H);
 export const roof = new Uint8Array(W * H);
 export const ROOF_H = 3.4;
-export const HEIGHTS = { '#': 6, D: 6, c: 0.9, C: 2.3, p: 0.5, '.': 0, g: 0, w: 2.6, b: 1.15, S: 1.0 };
+// r = Wasser mit Ufermauer (nicht begeh- oder überspringbar)
+export const HEIGHTS = { '#': 6, D: 6, c: 0.9, C: 2.3, p: 0.5, '.': 0, g: 0, w: 2.6, b: 1.15, S: 1.0, r: 1.3 };
 
 export const MAP = {};      // Beschreibung der aktiven Karte (Deko, Namen, Thema)
 export const SITES = {};
@@ -316,7 +317,168 @@ const BORGO = {
   },
 };
 
-export const MAPS = { oase: OASE, altstadt: ALTSTADT, borgo: BORGO };
+// ============== Karte 4: „Tempel“ (Dschungelruinen am Fluss) ==============
+// Eigenes Layout: Fluss quer durch die Mitte mit zwei Steinbrücken,
+// Tempelhof (A) im Nordosten mit Altar, Ruinenfeld (B) im Nordwesten.
+const TEMPEL = {
+  id: 'tempel', name: 'Tempel', theme: 'dschungel', fog: [0xaebaa0, 0.0045],
+  build() {
+    rect(22, 52, 16, 9);   // T-Spawn (Expeditionslager)
+    rect(23, 3, 14, 8);    // CT-Spawn
+    rect(40, 6, 15, 14);   // Bombenplatz A (Tempelhof)
+    rect(5, 6, 15, 13);    // Bombenplatz B (Ruinenfeld)
+    rect(4, 26, 52, 12);   // Flusstal
+    rect(4, 30, 52, 3, 'r'); // Fluss
+    rect(14, 30, 4, 3, 'p'); // Westbrücke
+    rect(42, 30, 4, 3, 'p'); // Ostbrücke
+    rect(12, 50, 10, 4);   // Lager -> Westpfad
+    rect(12, 38, 5, 15);   // Westpfad
+    rect(38, 50, 7, 4);    // Lager -> Ostpfad
+    rect(44, 38, 5, 15);   // Ostpfad
+    rect(28, 38, 4, 14);   // Mittelpfad
+    rect(10, 19, 5, 7);    // Aufgang B
+    rect(46, 20, 5, 6);    // Aufgang A
+    rect(28, 11, 4, 15);   // Tempeltunnel (CT -> Tal)
+    rect(20, 7, 3, 4);     // CT -> B
+    rect(37, 8, 3, 4);     // CT -> A
+    rect(45, 10, 4, 4, 'p'); // Altar
+    // Säulen und Mauerreste im Tal
+    setMany([[20, 27], [36, 27], [24, 35], [40, 35], [8, 36], [52, 27]], '#');
+    setMany([[28, 45], [31, 45]], 'D');
+    setMany([[8, 9], [9, 9], [8, 10], [15, 14], [16, 14], [43, 9], [44, 9], [50, 16], [51, 16]], 'c');
+    setMany([[9, 10], [13, 7], [44, 10], [52, 8]], 'C');
+    setMany([[10, 28], [11, 28], [25, 28], [33, 36], [48, 36], [38, 27], [14, 45], [25, 55], [26, 55], [25, 5]], 'c');
+    setMany([[22, 36], [49, 28], [46, 42], [35, 58], [34, 8]], 'C');
+    rect(33, 40, 10, 9, 'g'); setMany([[32, 41], [32, 42], [32, 43], [32, 44], [32, 45], [32, 46], [32, 47]], 'w');
+    rect(18, 40, 9, 9, 'g'); setMany([[27, 41], [27, 42], [27, 43], [27, 44], [27, 46], [27, 47]], 'w');
+    setMany([[23, 59], [6, 7], [53, 18], [30, 12]], 'b');
+    setMany([[29, 24], [12, 24], [13, 24], [47, 24], [48, 24]], 'S');
+    roofRect(28, 14, 4, 8); roofRect(12, 40, 5, 6);
+  },
+  sites: { A: [41, 7, 53, 18, [47, 15]], B: [6, 7, 18, 17, [11, 12]] },
+  buy: { T: [21, 51, 38, 61], CT: [22, 2, 37, 11] },
+  spawns: { T: [23, 53, 36, 59], CT: [24, 4, 35, 9] },
+  routes: {
+    A: [[[40, 52], [46, 46], [46, 39], [44, 34], [44, 31], [49, 23], [48, 20]], [[30, 48], [30, 40], [34, 35], [43, 34], [44, 31], [49, 23]]],
+    B: [[[18, 52], [14, 46], [14, 39], [15, 35], [15, 31], [12, 25], [12, 20]], [[30, 48], [30, 40], [26, 36], [16, 34], [15, 31], [11, 24]]],
+  },
+  ctHolds: {
+    A: [[[45, 8], [39, 9]], [[52, 15], [48, 22]], [[42, 17], [48, 22]], [[50, 10], [38, 9]]],
+    B: [[[8, 8], [21, 8]], [[16, 16], [12, 22]], [[6, 14], [12, 22]], [[17, 10], [21, 8]]],
+    MID: [[[30, 14], [30, 28]], [[26, 8], [30, 13]]],
+  },
+  tHolds: {
+    A: [[[42, 8], [38, 9]], [[48, 17], [48, 22]], [[53, 12], [48, 22]], [[44, 15], [38, 9]]],
+    B: [[[7, 8], [21, 8]], [[14, 10], [21, 8]], [[11, 16], [12, 22]], [[18, 15], [12, 21]]],
+  },
+  paved: (cx, cz) => inR(cx, cz, 4, 26, 55, 37) && (cz === 29 || cz === 33),
+  concrete: () => false,
+  flag: (cx, cz) => inR(cx, cz, 40, 6, 54, 19) || inR(cx, cz, 5, 6, 19, 18) || inR(cx, cz, 23, 3, 36, 10) || inR(cx, cz, 28, 11, 31, 25),
+  beamAlongX: () => false,
+  lamps: [[30, 16.5], [14.5, 42.5], [30, 20.5]],
+  lintels: [[60, 91, 8.4, 0]],
+  gardens: [[33, 40, 10, 9], [18, 40, 9, 9]],
+  signs: [
+    ['A →', '#c8a040', 67, 2.2, 104.02, 0], ['← B', '#c8a040', 49, 2.2, 104.02, 0],
+    ['A', '#c8a040', 95, 2.6, 12.02, 0, 1.6, 1.6], ['B', '#c8a040', 25, 2.6, 12.02, 0, 1.6, 1.6],
+    ['EXPEDITION 7', '#d8d0b0', 44.02, 2.2, 112, Math.PI / 2, 3.4, 1.3],
+  ],
+  loc(cx, cz) {
+    if (cz >= 51 && cx >= 21 && cx <= 38) return 'T-Spawn (Lager)';
+    if (cz <= 10 && cx >= 22 && cx <= 37) return 'CT-Spawn';
+    if (cz >= 30 && cz <= 32 && cx >= 14 && cx <= 17) return 'Westbrücke';
+    if (cz >= 30 && cz <= 32 && cx >= 42 && cx <= 45) return 'Ostbrücke';
+    if (cz >= 26 && cz <= 37) return cz < 30 ? 'Nordufer' : 'Südufer';
+    if (cx >= 28 && cx <= 31 && cz >= 11 && cz < 26) return 'Tempeltunnel';
+    if (cx >= 28 && cx <= 31 && cz >= 38) return 'Mittelpfad';
+    if (cx <= 22 && cz >= 38) return 'Westpfad';
+    if (cx >= 38 && cz >= 38) return 'Ostpfad';
+    if (cx < 20 && cz >= 19) return 'Aufgang B';
+    if (cx > 40 && cz >= 20) return 'Aufgang A';
+    return '';
+  },
+};
+
+// ============== Karte 5: „Werft“ (Industriehafen mit Containern) ==============
+// Eigenes Layout: Hafenbecken mit Mittelsteg, Containerterminal (A) im Südosten,
+// Lagerhalle (B) im Nordwesten, Straßen außen herum.
+const WERFT = {
+  id: 'werft', name: 'Werft', theme: 'werft', fog: [0xc4c8cc, 0.0035],
+  build() {
+    rect(4, 52, 16, 9);    // T-Spawn (Lkw-Hof)
+    rect(42, 4, 14, 9);    // CT-Spawn (Verwaltung)
+    rect(36, 40, 20, 16);  // Bombenplatz A (Containerterminal)
+    rect(5, 5, 17, 15);    // Bombenplatz B (Lagerhalle)
+    rect(23, 14, 23, 22);  // Kai
+    rect(27, 19, 14, 12, 'r'); // Hafenbecken
+    rect(27, 24, 14, 2, 'p');  // Mittelsteg
+    rect(20, 56, 20, 4);   // Südstraße
+    rect(12, 36, 4, 16);   // Westgasse
+    rect(12, 32, 11, 4);   // Zufahrt Kai
+    rect(24, 36, 4, 20);   // Mittelgasse
+    rect(42, 36, 4, 4);    // Kai -> A
+    rect(22, 16, 1, 2);    // Hallentor
+    rect(8, 20, 4, 16);    // Rampe zur Halle
+    rect(22, 6, 20, 4);    // Nordstraße
+    rect(42, 13, 4, 1);    // CT -> Kai
+    rect(50, 13, 4, 27);   // Oststraße
+    rect(46, 22, 4, 3);    // Kai -> Oststraße
+    setMany([[31, 6], [31, 7], [31, 9]], 'D');
+    setMany([[50, 30], [51, 30], [53, 30]], 'D');
+    // Container (hoch) und Paletten (niedrig)
+    setMany([[39, 43], [40, 43], [41, 43], [45, 46], [45, 47], [45, 48], [50, 43], [51, 43], [40, 51], [41, 51], [42, 51], [48, 52], [49, 52]], 'C');
+    setMany([[38, 48], [53, 50], [44, 53]], 'c');
+    setMany([[24, 15], [25, 15], [43, 32], [44, 32], [24, 33], [9, 9], [17, 7], [12, 16], [30, 58], [51, 25], [36, 7], [17, 59], [54, 11]], 'C');
+    setMany([[30, 16], [36, 33], [44, 20], [8, 8], [9, 8], [14, 12], [15, 12], [18, 17], [22, 57], [52, 32], [30, 8], [6, 54], [7, 54], [45, 6]], 'c');
+    setMany([[5, 60], [20, 6], [35, 58], [55, 54], [44, 14], [23, 35]], 'b');
+    setMany([[12, 34], [13, 34], [51, 38], [52, 38], [25, 39], [26, 39]], 'S');
+    roofRect(5, 5, 9, 15);
+  },
+  sites: { A: [37, 41, 54, 54, [46, 50]], B: [6, 6, 20, 18, [12, 12]] },
+  buy: { T: [3, 51, 20, 61], CT: [41, 3, 56, 13] },
+  spawns: { T: [5, 53, 18, 59], CT: [43, 5, 54, 11] },
+  routes: {
+    A: [[[18, 57], [30, 57], [38, 57], [46, 54]], [[25, 50], [25, 38], [30, 33], [42, 34], [43, 38], [47, 44]]],
+    B: [[[13, 50], [13, 40], [10, 33], [10, 25], [10, 20], [12, 15]], [[25, 50], [25, 38], [24, 30], [24, 18], [22, 16], [18, 15]]],
+  },
+  ctHolds: {
+    A: [[[52, 42], [44, 37]], [[38, 45], [30, 57]], [[47, 41], [43, 37]], [[53, 53], [37, 57]]],
+    B: [[[19, 10], [23, 16]], [[8, 15], [10, 22]], [[14, 7], [25, 8]], [[20, 16], [24, 17]]],
+    MID: [[[44, 16], [30, 20]], [[40, 8], [30, 8]]],
+  },
+  tHolds: {
+    A: [[[39, 41], [43, 37]], [[53, 45], [52, 35]], [[42, 54], [33, 57]], [[48, 48], [52, 38]]],
+    B: [[[6, 6], [25, 8]], [[19, 8], [25, 8]], [[13, 18], [10, 22]], [[20, 13], [23, 16]]],
+  },
+  paved: (cx, cz) => inR(cx, cz, 36, 40, 55, 55) || inR(cx, cz, 23, 14, 45, 35) || inR(cx, cz, 42, 4, 55, 12) || inR(cx, cz, 5, 5, 21, 19),
+  concrete: (cx, cz) => inR(cx, cz, 5, 5, 21, 19),
+  flag: () => false,
+  beamAlongX: () => false,
+  lamps: [[9, 8.5], [9, 15.5], [12, 12]],
+  lintels: [[63, 16, 8.4, Math.PI / 2], [104, 61, 8.4, 0]],
+  gardens: [],
+  signs: [
+    ['B ↑', '#e8c020', 17, 2.2, 104.02, 0], ['A →', '#e8c020', 35, 2.2, 104.02, 0],
+    ['TERMINAL A', '#e8c020', 97, 2.6, 111.98, Math.PI, 3.6, 1.4], ['HALLE B', '#e8c020', 25, 2.6, 10.02, 0, 3.2, 1.4],
+    ['DOCK 4', '#f0f0f0', 46.02, 2.4, 50, Math.PI / 2, 3, 1.4],
+  ],
+  loc(cx, cz) {
+    if (cx <= 20 && cz >= 51) return 'T-Spawn (Lkw-Hof)';
+    if (cx >= 41 && cz <= 13 && cz >= 3 && cx <= 56 && cx >= 42) return 'CT-Spawn';
+    if (cz >= 56) return 'Südstraße';
+    if (cx >= 27 && cx <= 40 && cz >= 24 && cz <= 25) return 'Mittelsteg';
+    if (cx >= 23 && cx <= 45 && cz >= 14 && cz <= 35) return 'Kai';
+    if (cx >= 50 && cz >= 13) return 'Oststraße';
+    if (cz >= 6 && cz <= 9 && cx >= 22) return 'Nordstraße';
+    if (cx >= 24 && cx <= 27 && cz >= 36) return 'Mittelgasse';
+    if (cx >= 12 && cx <= 15 && cz >= 36) return 'Westgasse';
+    if (cx >= 8 && cx <= 11 && cz >= 20) return 'Rampe';
+    if (cx >= 12 && cz >= 32 && cz <= 35) return 'Zufahrt';
+    return '';
+  },
+};
+
+export const MAPS = { oase: OASE, altstadt: ALTSTADT, borgo: BORGO, tempel: TEMPEL, werft: WERFT };
 
 function hsh(x, z) { let h = (Math.imul(x, 374761393) + Math.imul(z, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
 export const cellCenter = (cx, cz) => ({ x: (cx + 0.5) * CELL, z: (cz + 0.5) * CELL });

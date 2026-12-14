@@ -76,33 +76,48 @@ function faceFrame(cx, cz, d) {
   }
 }
 
+// Aussehen je Kartenthema
+const THEMES = {
+  wueste: { pv: 0 },
+  mediterran: { pv: 4 },
+  toskana: { pv: 8 },
+  dschungel: { temple: true, ground: 'jungle', noDrift: true, ruins: true, outer: 0x5e6a3c, water: 0x3a5a3a, quay: 'stoneV' },
+  werft: { pv: 12, ground: 'asphalt', noDrift: true, noAwning: true, outer: 0x8e8c86, water: 0x2a4c58, quay: 'quayV', containers: true },
+};
+let TH = THEMES.wueste;
+
 export function buildWorld(scene, quality) {
+  TH = THEMES[MAP.theme] || THEMES.wueste;
+  const groundTex = TH.ground === 'jungle' ? TX.jungleGround() : TH.ground === 'asphalt' ? TX.asphalt() : TX.sand();
   const T = {
-    plaster: [0, 1, 2, 3].map((v) => TX.plaster(v + ({ mediterran: 4, toskana: 8 }[MAP.theme] || 0))), stone: TX.stone(), sand: TX.sand(), cobbles: TX.cobbles(),
+    plaster: [0, 1, 2, 3].map((v) => (TH.temple ? TX.templeStone(v) : TH.containers && v < 3 ? TX.corrugated([0x9a9c98, 0x6a7c88, 0x9a5c44][v]) : TX.plaster(v + (TH.pv || 0)))), stone: TX.stone(), sand: groundTex, cobbles: TH.containers ? TX.concrete() : TX.cobbles(),
     flag: TX.flagstones(), concrete: TX.concrete(), crate: [0, 1, 2].map((v) => TX.crateWood(v)), door: TX.doorWood(),
-    burlap: TX.burlap(), bark: TX.bark(), grass: TX.grassDry(),
+    burlap: TX.burlap(), bark: TX.bark(), grass: TH.temple ? groundTex : TX.grassDry(),
   };
   const std = (t, o = {}) => new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughness: 0.92, ...o });
   const mats = {
     plaster0: std(T.plaster[0], { vertexColors: true }), plaster1: std(T.plaster[1], { vertexColors: true }),
     plaster2: std(T.plaster[2], { vertexColors: true }), plaster3: std(T.plaster[3], { vertexColors: true }),
-    stoneV: std(T.stone, { vertexColors: true }), doorV: std(T.door, { vertexColors: true, roughness: 0.8 }),
+    stoneV: std(T.stone, { vertexColors: true, color: TH.containers ? 0xa09e98 : 0xffffff }), doorV: std(T.door, { vertexColors: true, roughness: 0.8 }),
     flagV: std(T.flag, { vertexColors: true, color: 0xcdbb9c }),
-    sandF: std(T.sand, { vertexColors: true, roughness: 1 }), cobF: std(T.cobbles, { vertexColors: true, roughness: 0.88, color: 0xd6ccb8 }),
-    conF: std(T.concrete, { vertexColors: true, color: 0xe6d6b8, roughness: 1, envMapIntensity: 0.5 }), flagF: std(T.flag, { vertexColors: true, roughness: 0.82, color: 0xcdbfa6 }), grassF: std(T.grass, { vertexColors: true, roughness: 1 }),
-    stone: std(T.stone), concrete: std(T.concrete), door: std(T.door, { roughness: 0.8 }),
+    sandF: std(T.sand, { vertexColors: true, roughness: 1 }), cobF: std(T.cobbles, { vertexColors: true, roughness: 0.88, color: TH.containers ? 0xc8c4ba : 0xd6ccb8 }),
+    conF: std(T.concrete, { vertexColors: true, color: 0xe6d6b8, roughness: 1, envMapIntensity: 0.5 }), flagF: std(T.flag, { vertexColors: true, roughness: 0.82, color: 0xcdbfa6 }), grassF: std(T.grass, { vertexColors: true, roughness: 1, color: TH.temple ? 0xb0c088 : 0xffffff }),
+    quayV: std(TX.concrete(), { vertexColors: true, color: 0xb4b2aa }),
+    stone: std(T.stone, { color: TH.containers ? 0xa09e98 : 0xffffff }), concrete: std(T.concrete), door: std(T.door, { roughness: 0.8 }),
     wood: std(T.crate[1], { roughness: 0.85 }), bark: std(T.bark),
     glass: new THREE.MeshStandardMaterial({ color: 0x18222a, roughness: 0.08, metalness: 0.9 }),
     glassDark: new THREE.MeshStandardMaterial({ color: 0x0d0f11, roughness: 0.6 }),
     iron: new THREE.MeshStandardMaterial({ color: 0x4a4744, roughness: 0.55, metalness: 0.55 }),
     pipe: new THREE.MeshStandardMaterial({ color: 0x9a9890, roughness: 0.6, metalness: 0.35 }),
     metalLight: new THREE.MeshStandardMaterial({ color: 0xbfc2c2, roughness: 0.4, metalness: 0.7 }),
+    craneP: new THREE.MeshStandardMaterial({ color: 0xc8a030, roughness: 0.6, metalness: 0.3 }),
     cable: new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.7 }),
     lamp: new THREE.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffc070, emissiveIntensity: 2.5 }),
     leaf: new THREE.MeshStandardMaterial({ map: TX.palmLeaf(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75 }),
     bush: new THREE.MeshStandardMaterial({ color: 0x4a562c, roughness: 0.85 }),
     pot: new THREE.MeshStandardMaterial({ color: 0x8a5a42, roughness: 0.95 }),
     water: new THREE.MeshStandardMaterial({ color: 0x24443e, roughness: 0.05, metalness: 0.2 }),
+    river: new THREE.MeshPhysicalMaterial({ color: TH.water || 0x24443e, roughness: 0.04, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, normalMap: TX.waterNormal(), normalScale: new THREE.Vector2(0.25, 0.25), clearcoatNormalMap: TX.waterNormal(), clearcoatNormalScale: new THREE.Vector2(0.15, 0.15), envMapIntensity: 1.6 }),
     awnR: std(TX.awning('#b8382c', '#e9dfca'), { side: THREE.DoubleSide, roughness: 0.95 }),
     awnB: std(TX.awning('#2c5e8a', '#e9dfca'), { side: THREE.DoubleSide, roughness: 0.95 }),
     awnG: std(TX.awning('#4c6a34', '#e0d6b6'), { side: THREE.DoubleSide, roughness: 0.95 }),
@@ -173,6 +188,28 @@ export function buildWorld(scene, quality) {
       }
       G('flagV').quad([[x0, 0.5, z0 + CELL], [x0 + CELL, 0.5, z0 + CELL], [x0 + CELL, 0.5, z0], [x0, 0.5, z0]], [0, 1, 0],
         [[x0 / 3, z0 / 3 + 0.666], [x0 / 3 + 0.666, z0 / 3 + 0.666], [x0 / 3 + 0.666, z0 / 3], [x0 / 3, z0 / 3]], [1, 1, 1, 1]);
+      continue;
+    }
+    if (ch === 'r') {
+      // Wasser mit Ufermauer (Höhe 1,3 m wie in der Kollision)
+      G('river').quad([[x0, 0.05, z0 + CELL], [x0 + CELL, 0.05, z0 + CELL], [x0 + CELL, 0.05, z0], [x0, 0.05, z0]], [0, 1, 0],
+        [[x0 / 4, (z0 + CELL) / 4], [(x0 + CELL) / 4, (z0 + CELL) / 4], [(x0 + CELL) / 4, z0 / 4], [x0 / 4, z0 / 4]], [1, 1, 1, 1]);
+      const qk = TH.quay || 'stoneV';
+      for (let d = 0; d < 4; d++) {
+        const f = faceFrame(cx, cz, d);
+        const nch = cellAt(...f.nb);
+        if (nch === 'r') continue;
+        const wallN = isWallCh(nch);
+        // Innenseite (vom Wasser aus sichtbar): Rahmen umgedreht und nach innen versetzt
+        const inset = wallN ? 0 : 0.3;
+        const fi = { o: [f.o[0] + f.t[0] * CELL - f.n[0] * inset, f.o[1] + f.t[1] * CELL - f.n[1] * inset], t: [-f.t[0], -f.t[1]], n: [-f.n[0], -f.n[1]] };
+        sideQuad(qk, fi, 0, CELL, 0, wallN ? 0.6 : 1.3, 0, 0.35, 0.9, 'stone');
+        if (wallN) continue;
+        // Außenseite + Abdeckung
+        sideQuad(qk, f, 0, CELL, nch === 'p' ? 0.5 : 0, 1.3, 0, 0.6, 0.95, 'stone');
+        ledge(qk, f, 1.3, -0.3, 0, true, 1);
+        if (TH.containers && hsh(cx, cz, d + 40) < 0.25) { const q = faceAt(f, 1, 1.3, -0.15); deco.add('iron', new THREE.CylinderGeometry(0.1, 0.13, 0.35, 10), mtx(q.x, 1.47, q.z)); }
+      }
       continue;
     }
     if (ch === 'w') {
@@ -246,7 +283,7 @@ export function buildWorld(scene, quality) {
     G('roofTop').quad([[x0, h, z0 + CELL], [x0 + CELL, h, z0 + CELL], [x0 + CELL, h, z0], [x0, h, z0]], [0, 1, 0],
       [[x0 / 3, (z0 + CELL) / 3], [(x0 + CELL) / 3, (z0 + CELL) / 3], [(x0 + CELL) / 3, z0 / 3], [x0 / 3, z0 / 3]], [0.9, 0.9, 0.9, 0.9]);
     // Dachaufbauten am Rand
-    if (openNear(cx, cz, 1) && hsh(cx, cz, 5) < 0.06) roofProp(deco, x0 + 1, h, z0 + 1, hsh(cx, cz, 6));
+    if (!TH.ruins && openNear(cx, cz, 1) && hsh(cx, cz, 5) < 0.06) roofProp(deco, x0 + 1, h, z0 + 1, hsh(cx, cz, 6));
   }
 
   // ---------- Böden ----------
@@ -255,7 +292,7 @@ export function buildWorld(scene, quality) {
   const solidAt = (x, z) => { const ch = cellAt(x, z); return isWallCh(ch) || ch === 'w'; };
   for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
     const ch = cellAt(cx, cz);
-    if (isWallCh(ch) || ch === 'w' || ch === 'p') continue;
+    if (isWallCh(ch) || ch === 'w' || ch === 'p' || ch === 'r') continue;
     const key = ch === 'g' ? 'grassF' : roofAt(cx, cz) || MAP.concrete(cx, cz) ? 'conF' : flagged(cx, cz) ? 'flagF' : paved(cx, cz) ? 'cobF' : 'sandF';
     const x0 = cx * CELL, z0 = cz * CELL;
     // Umgebungsverdeckung pro Ecke
@@ -284,7 +321,7 @@ export function buildWorld(scene, quality) {
     }
   }
   // Außenboden (unter allem)
-  const outer = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshStandardMaterial({ map: T.sand.map, normalMap: T.sand.normalMap, roughness: 1, color: 0xe0d0b0 }));
+  const outer = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshStandardMaterial({ map: T.sand.map, normalMap: T.sand.normalMap, roughness: 1, color: TH.outer || 0xe0d0b0 }));
   outer.material.map = T.sand.map.clone(); outer.material.map.repeat.set(400, 400); outer.material.map.needsUpdate = true;
   outer.material.normalMap = T.sand.normalMap.clone(); outer.material.normalMap.repeat.set(400, 400); outer.material.normalMap.needsUpdate = true;
   outer.rotation.x = -Math.PI / 2; outer.position.set(60, -0.02, 64); outer.receiveShadow = true;
@@ -313,13 +350,13 @@ export function buildWorld(scene, quality) {
 
   // ---------- Kisten, Fässer, Sandsäcke (instanziert) ----------
   buildProps(scene, T, mats, quality);
-  buildGroundDetail(scene, T, paved, quality);
+  buildGroundDetail(scene, T, (cx, cz) => TH.noDrift || paved(cx, cz), quality);
 
   // ---------- Höfe mit Palmen ----------
   buildGardens(scene, deco, mats);
 
   // ---------- Stromkabel zwischen Häusern ----------
-  buildCables(deco);
+  if (!TH.ruins && !TH.containers) buildCables(deco);
 
   // ---------- Markierungen & Graffiti ----------
   const decals = [];
@@ -347,6 +384,13 @@ export function buildWorld(scene, quality) {
     const g = b.build();
     if (!g) continue;
     const m = new THREE.Mesh(g, mats[k]);
+    if (k === 'river') {
+      // Wellen langsam verschieben
+      m.castShadow = false; m.receiveShadow = true;
+      const nm = mats.river.normalMap;
+      m.onBeforeRender = () => { const t = performance.now() * 0.00002; nm.offset.set(t * 0.7, t); };
+      scene.add(m); continue;
+    }
     m.castShadow = !k.endsWith('F');
     m.receiveShadow = true;
     scene.add(m);
@@ -379,8 +423,40 @@ function placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights) {
   const r = hsh(cx, cz, f.n[0] * 3 + f.n[1] * 7 + 11);
   const r2 = hsh(cz, cx, 3);
   const c = (s, y, off) => faceAt(f, s, y, off);
+  if (TH.ruins) {
+    // Ruinen: nur Fackeln und Lianen, keine Fenster/Türen/Klimageräte
+    if (r < 0.1) {
+      const p = c(1, 2.6, 0.12);
+      deco.add('wood', new THREE.CylinderGeometry(0.035, 0.03, 0.5, 6), mtx(p.x, 2.5, p.z, 0, 0.35));
+      deco.add('lamp', new THREE.SphereGeometry(0.06, 8, 6), mtx(p.x, 2.8, p.z));
+      if (roofed) lights.push({ pos: new THREE.Vector3(p.x, 2.7, p.z), color: 0xff9a40, intensity: 5, dist: 8 });
+    } else if (r < 0.5) {
+      for (let k = 0; k < 3; k++) {
+        const s = 0.3 + hsh(cx, cz, k + 60) * 1.4, len = 1.2 + hsh(cz, cx, k + 61) * Math.min(3.5, h - 1.5);
+        const p = c(s, h - len / 2, 0.06);
+        deco.add('vine', new THREE.BoxGeometry(0.16 + hsh(cx, k, 62) * 0.2, len, 0.05), mtx(p.x, h - len / 2, p.z, p.ry));
+      }
+    }
+    return;
+  }
   // Fenster (obere Etage)
   const winY = roofed ? 5.0 : 3.4;
+  if (TH.containers) {
+    // Hafen: Industriefenster und Rolltore statt Fensterläden und Holztüren
+    if (r < 0.16 && h >= 6) {
+      const y = h - 1.6, p = c(1, y, 0.03);
+      deco.add('glassDark', new THREE.BoxGeometry(1.5, 0.8, 0.04), mtx(p.x, y, p.z, p.ry));
+      for (const dy of [-0.42, 0, 0.42]) { const q = c(1, y + dy, 0.06); deco.add('iron', new THREE.BoxGeometry(1.6, 0.05, 0.05), mtx(q.x, y + dy, q.z, q.ry)); }
+      for (const s of [0.22, 0.6, 1, 1.4, 1.78]) { const q = c(s, y, 0.06); deco.add('iron', new THREE.BoxGeometry(0.05, 0.88, 0.05), mtx(q.x, y, q.z, q.ry)); }
+    } else if (!roofed && r < 0.32) {
+      const p = c(1, 1.4, 0.04);
+      deco.add('metalLight', new THREE.BoxGeometry(1.8, 2.8, 0.06), mtx(p.x, 1.4, p.z, p.ry));
+      for (let y = 0.15; y < 2.8; y += 0.14) { const q = c(1, y, 0.075); deco.add('pipe', new THREE.BoxGeometry(1.8, 0.03, 0.02), mtx(q.x, y, q.z, q.ry)); }
+      const b = c(1, 2.95, 0.15); deco.add('iron', new THREE.BoxGeometry(2.0, 0.3, 0.3), mtx(b.x, 2.95, b.z, b.ry));
+      for (const s of [0.05, 1.95]) { const q = c(s, 1.4, 0.06); deco.add('iron', new THREE.BoxGeometry(0.1, 2.8, 0.1), mtx(q.x, 1.4, q.z, q.ry)); }
+    }
+    if (r < 0.5 || r >= 0.7) return;
+  }
   if (r < 0.42 && h >= winY + 2) {
     addWindow(deco, f, 1, winY, r2);
     if (h >= winY + 4.2 && r2 < 0.6) addWindow(deco, f, 1, winY + 3, hsh(cx, cz, 77));
@@ -392,7 +468,7 @@ function placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights) {
     deco.add('stone', new THREE.BoxGeometry(1.45, 0.18, 0.12), mtx(fr.x, 2.4, fr.z, fr.ry));
     for (const s of [0.34, 1.66]) { const q = c(s, 1.2, 0.04); deco.add('stone', new THREE.BoxGeometry(0.15, 2.4, 0.1), mtx(q.x, 1.2, q.z, q.ry)); }
     const k = c(1.4, 1.1, 0.07); deco.add('iron', new THREE.SphereGeometry(0.035, 8, 6), mtx(k.x, 1.1, k.z));
-    if (r2 < 0.5) {
+    if (r2 < 0.5 && !TH.noAwning) {
       // Markise über der Tür
       const a = c(1, 3.0, 0.65);
       const key = ['awnR', 'awnB', 'awnG'][Math.floor(r2 * 6) % 3];
@@ -559,9 +635,35 @@ function buildProps(scene, T, mats, quality) {
   const bags = [];
   const pallets = [];
   const q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(1, 1, 1);
+  const special = [];
   for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
     const ch = cellAt(cx, cz);
     const x0 = cx * CELL, z0 = cz * CELL;
+    if (ch === 'C' && (TH.containers || TH.ruins)) {
+      // Schiffscontainer bzw. bemooster Steinquader über die ganze Zelle
+      if (TH.containers) {
+        // Container: zusammenhängende Reihen zu einem langen Container verbinden
+        const run = (dx, dz) => { let n = 0; while (cellAt(cx + dx * (n + 1), cz + dz * (n + 1)) === 'C') n++; return n; };
+        const prevX = cellAt(cx - 1, cz) === 'C', prevZ = cellAt(cx, cz - 1) === 'C';
+        const nx = run(1, 0), nz = run(0, 1);
+        if (nx >= nz ? prevX : prevZ) continue; // Teil einer bereits erfassten Reihe
+        const alongX = nx >= nz, n = (alongX ? nx : nz) + 1;
+        const len = n * 2 - 0.06;
+        const cxw = alongX ? x0 + n : x0 + 1, czw = alongX ? z0 + 1 : z0 + n;
+        e.set(0, (hsh(cx, cz, 78) - 0.5) * 0.02, 0); q.setFromEuler(e);
+        const sx = alongX ? len : 1.94, sz = alongX ? 1.94 : len;
+        const g = new THREE.BoxGeometry(sx, 2.4, sz);
+        // UVs in Metern (Textur = 2,4 m), damit die Sicken nicht verzerrt werden
+        const uv = g.attributes.uv, fw = [sz, sz, sx, sx, sx, sx], fh = [2.4, 2.4, sz, sz, 2.4, 2.4];
+        for (let i = 0; i < uv.count; i++) { const fi = Math.floor(i / 4); uv.setXY(i, uv.getX(i) * fw[fi] / 2.4, uv.getY(i) * fh[fi] / 2.4); }
+        g.applyMatrix4(new THREE.Matrix4().compose(v.set(cxw, 1.2, czw), q, sc));
+        special.push({ k: Math.floor(hsh(cx, cz, n === 1 ? 79 : 77) * 5), g });
+      } else {
+        e.set(0, (hsh(cx, cz, 78) - 0.5) * 0.03, 0); q.setFromEuler(e);
+        special.push({ k: Math.floor(hsh(Math.floor(cx / 3), cz, 77) * 2), m: new THREE.Matrix4().compose(v.set(x0 + 1, 1.15, z0 + 1), q, sc) });
+      }
+      continue;
+    }
     if (ch === 'c' || ch === 'C') {
       for (let k = 0; k < 4; k++) {
         const ox = (k % 2) * 1 + 0.5, oz = Math.floor(k / 2) + 0.5;
@@ -605,6 +707,23 @@ function buildProps(scene, T, mats, quality) {
     scene.add(m);
   };
   for (const { geo, mat, list } of inst.values()) mk(geo, mat, list);
+  if (special.length) {
+    let geo, matsS;
+    if (TH.containers) {
+      matsS = [0x8a2f25, 0x2f5d8a, 0x3e6a3a, 0xb07a20, 0x6b6f72].map((c) => { const t = TX.corrugated(c); return new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughness: 0.5, metalness: 0.4 }); });
+      matsS.forEach((mt, i) => {
+        const gs = special.filter((o) => o.k === i).map((o) => o.g);
+        if (!gs.length) return;
+        const m = new THREE.Mesh(mergeGeometries(gs), mt);
+        m.castShadow = true; m.receiveShadow = true;
+        scene.add(m);
+      });
+    } else {
+      geo = new RoundedBoxGeometry(1.98, 2.3, 1.98, 3, 0.08);
+      matsS = [0, 2].map((vv) => { const t = TX.templeStone(vv); return weather(new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughness: 0.95 }), 'generic', { tex: t.heightMap, depth: 0.03 }); });
+      matsS.forEach((mt, i) => mk(geo, mt, special.filter((o) => o.k === i).map((o) => o.m)));
+    }
+  }
   barrels.forEach((list, i) => mk(barrelGeo, barrelMats[i], list));
   mk(bagGeo, mats.burlap, bags);
   mk(new THREE.BoxGeometry(1.9, 0.12, 1.9), mats.wood, pallets);
@@ -773,7 +892,7 @@ function buildSkyline(scene, mats) {
   const batch = new Batch();
   const cx = (W * CELL) / 2, cz = (H * CELL) / 2;
   const rnd = (i) => hsh(i, 777);
-  for (let i = 0; i < 140; i++) {
+  for (let i = 0; i < (TH.ruins ? 0 : 140); i++) {
     const a = rnd(i) * Math.PI * 2;
     const d = 85 + rnd(i + 500) * 110;
     const x = cx + Math.cos(a) * d * 1.05, z = cz + Math.sin(a) * d;
@@ -792,11 +911,33 @@ function buildSkyline(scene, mats) {
     const a = rnd(i + 9000) * Math.PI * 2, d = 70 + rnd(i + 9100) * 60;
     const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
     if (x > -4 && x < W * CELL + 4 && z > -4 && z < H * CELL + 4) continue;
+    if (TH.containers) continue;
     if (MAP.theme === 'toskana') makeCypress(far, x, z, 8 + rnd(i) * 5);
     else makePalm(far, x, z, 9 + rnd(i) * 5, 500 + i);
   }
+  if (TH.ruins) {
+    // Dschungel: dichtes Blätterdach rund um die Karte
+    for (let i = 0; i < 140; i++) {
+      const a = rnd(i + 3000) * Math.PI * 2, d = 70 + rnd(i + 3100) * 90;
+      const x = cx + Math.cos(a) * d * 1.05, z = cz + Math.sin(a) * d;
+      if (x > -6 && x < W * CELL + 6 && z > -6 && z < H * CELL + 6) continue;
+      const hgt = 10 + rnd(i + 3200) * 14;
+      far.add('bark', new THREE.CylinderGeometry(0.4, 0.7, hgt, 7), mtx(x, hgt / 2, z));
+      for (let k = 0; k < 3; k++) far.add('bush', new THREE.IcosahedronGeometry(4 + rnd(i * 3 + k + 3300) * 3, 1), mtx(x + (rnd(i * 3 + k + 3400) - 0.5) * 5, hgt + (rnd(i * 3 + k + 3500) - 0.3) * 3, z + (rnd(i * 3 + k + 3600) - 0.5) * 5));
+    }
+  }
+  if (TH.containers) {
+    // Hafen: Portalkräne
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.3, d = 110 + rnd(i + 8000) * 40;
+      const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, ry = a;
+      for (const sx of [-5, 5]) for (const sz of [-4, 4]) { const p = new THREE.Vector3(sx, 0, sz).applyAxisAngle(new THREE.Vector3(0, 1, 0), ry); batch.add('craneP', new THREE.BoxGeometry(1, 34, 1), mtx(x + p.x, 17, z + p.z, ry)); }
+      batch.add('craneP', new THREE.BoxGeometry(1.4, 2, 46), mtx(x, 34, z, ry));
+      batch.add('metalLight', new THREE.BoxGeometry(4, 3, 4), mtx(x, 31, z, ry));
+    }
+  }
   // Toskana: sanfte olivgrüne Hügel statt Dünen
-  const duneMat = new THREE.MeshStandardMaterial({ color: MAP.theme === 'toskana' ? 0x7d8048 : 0xd2b07c, roughness: 1 });
+  const duneMat = new THREE.MeshStandardMaterial({ color: { toskana: 0x7d8048, dschungel: 0x3e5a2c, werft: 0x7a7c7a }[MAP.theme] || 0xd2b07c, roughness: 1 });
   for (let i = 0; i < 30; i++) {
     const a = (i / 30) * Math.PI * 2, d = 260 + rnd(i + 7000) * 120;
     const g = new THREE.SphereGeometry(60 + rnd(i + 7100) * 50, 16, 8);

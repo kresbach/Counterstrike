@@ -41,7 +41,7 @@ export class Game {
     setRealismQuality(Q);
     this.scene = new THREE.Scene();
     // exponentieller Dunst: entfernte Gebäude verblassen natürlich (Luftperspektive)
-    this.scene.fog = new THREE.FogExp2(0xd6cab4, 0.0026);
+    this.scene.fog = new THREE.FogExp2(...(MAP.fog || [0xd6cab4, 0.0026]));
     this.camera = new THREE.PerspectiveCamera(74, 1, 0.05, 1500);
     this.baseFov = 74;
     this.sky = createSky();

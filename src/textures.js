@@ -129,7 +129,9 @@ export const plaster = (variant = 0) => cached('plaster' + variant, () => {
   const tints = [[0.86, 0.73, 0.55], [0.84, 0.76, 0.62], [0.80, 0.66, 0.50], [0.88, 0.80, 0.68],
     [0.92, 0.90, 0.85], [0.91, 0.84, 0.70], [0.86, 0.66, 0.52], [0.93, 0.83, 0.71],
     // 8–11: toskanisch (Ocker, gebranntes Orange, Creme, Siena)
-    [0.90, 0.74, 0.46], [0.86, 0.58, 0.38], [0.92, 0.84, 0.64], [0.83, 0.60, 0.48]];
+    [0.90, 0.74, 0.46], [0.86, 0.58, 0.38], [0.92, 0.84, 0.64], [0.83, 0.60, 0.48],
+    // 12–15: Industrie (Grau, Taubenblau, Beige, Weiß gestrichen)
+    [0.62, 0.63, 0.62], [0.55, 0.60, 0.64], [0.70, 0.66, 0.58], [0.80, 0.80, 0.77]];
   const base = tints[variant % tints.length];
   const sd = 10 + variant * 100;
   im.each((x, y, u, v, i) => {
@@ -139,7 +141,7 @@ export const plaster = (variant = 0) => cached('plaster' + variant, () => {
     if (dirt > 0.6) k *= 1 - (dirt - 0.6) * 0.9;
     let r = base[0] * k, g = base[1] * k, b = base[2] * k;
     let h = 0.62 + 0.1 * n2 + 0.08 * n1;
-    const T = 0.70; // weniger, kleinere Abplatzungen
+    const T = variant >= 12 ? 0.8 : 0.70; // weniger, kleinere Abplatzungen (Industrie: kaum)
     if (chip > T - 0.015) {
       // abgeplatzter Putz: Mauerwerk darunter
       const bu = u * 8, row = Math.floor(v * 20), bv = v * 20;
@@ -158,6 +160,95 @@ export const plaster = (variant = 0) => cached('plaster' + variant, () => {
   });
   for (let k = 0; k < 9; k++) im.scratch(hash2(k, 1, sd) * S, hash2(k, 2, sd) * S, 60 + hash2(k, 3, sd) * 200, 0.12, 0.72, sd + k);
   return im.textures(2.2);
+});
+
+// Tempelquader mit Moos in den Fugen und auf Vorsprüngen
+export const templeStone = (variant = 0) => cached('temple' + variant, () => {
+  const S = 1024, im = new Img(S);
+  const tints = [[0.62, 0.60, 0.52], [0.58, 0.57, 0.50], [0.66, 0.62, 0.52], [0.55, 0.56, 0.50]];
+  const base = tints[variant % 4];
+  const sd = 300 + variant * 17;
+  im.each((x, y, u, v, i) => {
+    const rows = 6, row = Math.floor(v * rows);
+    const cols = 3 + (row % 2), off = (row % 3) * 0.17;
+    const bx = (u + off) * cols, col = Math.floor(bx);
+    const fx = bx - col, fy = v * rows - row;
+    const id = hash2(col % cols, row, sd);
+    const e = Math.min(fx * 1.6, (1 - fx) * 1.6, fy, 1 - fy);
+    const n = fbm(u, v, 10, 5, sd + 1), n2 = fbm(u, v, 64, 3, sd + 2), m = fbm(u, v, 5, 4, sd + 3);
+    const q = 0.82 + 0.22 * id + 0.18 * (n - 0.5) * 2 * 0.5;
+    let r = base[0] * q, g = base[1] * q, b = base[2] * q;
+    // Kantenabrundung + Verwitterung
+    let h = 0.35 + 0.45 * smooth(0, 0.06, e) + 0.12 * n + 0.05 * n2;
+    if (e < 0.02) { r *= 0.45; g *= 0.47; b *= 0.42; h = 0.05; }
+    // Moos: in den Fugen und unten an jedem Block
+    const moss = smooth(0.5, 0.85, m + (1 - smooth(0, 0.1, e)) * 0.3 + (fy > 0.8 ? 0.1 : 0)) * 0.6;
+    r = mix(r, 0.34 + 0.06 * n2, moss); g = mix(g, 0.38 + 0.08 * n2, moss); b = mix(b, 0.24, moss);
+    h = mix(h, h + 0.08 * n2, moss);
+    // Ritzzeichnungen auf einzelnen Blöcken
+    if (id > 0.86 && e > 0.08) { const gl = Math.abs(Math.sin((fx * 9 + fy * 3) * 3.1)) < 0.08 || Math.abs(Math.sin(fy * 14)) < 0.06; if (gl) { r *= 0.7; g *= 0.7; b *= 0.68; h -= 0.08; } }
+    im.set(i, r, g, b, h);
+  });
+  return im.textures(2.6);
+});
+
+// Wellblech (Container, Hallen)
+export const corrugated = (hex) => cached('corr' + hex, () => {
+  const S = 512, im = new Img(S);
+  const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace);
+  im.each((x, y, u, v, i) => {
+    const w = Math.sin(u * Math.PI * 2 * 24);
+    const h = 0.5 + 0.35 * w;
+    const n = fbm(u, v, 8, 4, 401), rust = fbm(u, v, 14, 4, 402), streak = fbm(u * 0.3, v * 6, 4, 3, 403);
+    const k = 0.85 + 0.15 * w * 0.5 + 0.1 * (n - 0.5);
+    let r = c.r * k, g = c.g * k, b = c.b * k;
+    const rt = smooth(0.7, 0.9, rust + v * 0.12) * 0.7;
+    r = mix(r, 0.4, rt); g = mix(g, 0.24, rt); b = mix(b, 0.14, rt);
+    const s2 = smooth(0.6, 0.8, streak) * 0.25; r *= 1 - s2; g *= 1 - s2; b *= 1 - s2;
+    im.set(i, r, g, b, h);
+  });
+  return im.textures(2.2);
+});
+
+// Wellen-Normalen für Wasserflächen
+export const waterNormal = () => cached('waterN', () => {
+  const S = 512, im = new Img(S);
+  im.each((x, y, u, v, i) => { im.set(i, 0.5, 0.5, 0.5, 0.5 + 0.35 * fbm(u, v, 8, 4, 700) + 0.15 * fbm(u, v, 24, 2, 701)); });
+  const t = im.textures(1.2);
+  t.normalMap.wrapS = t.normalMap.wrapT = THREE.RepeatWrapping;
+  return t.normalMap;
+});
+
+// Asphalt mit Rissen und Flicken
+export const asphalt = () => cached('asphalt', () => {
+  const S = 1024, im = new Img(S);
+  const vo = {};
+  im.each((x, y, u, v, i) => {
+    const n = fbm(u, v, 96, 3, 500), n2 = fbm(u, v, 6, 4, 501), grit = hash2(x, y, 502);
+    let k = 0.34 + 0.07 * n + 0.06 * n2 + (grit > 0.985 ? 0.12 : 0);
+    let h = 0.5 + 0.2 * n + (grit > 0.985 ? 0.15 : 0);
+    voronoi(u, v, 5, 503, vo);
+    const crack = vo.f2 - vo.f1 < 0.018 && fbm(u, v, 9, 3, 504) > 0.55;
+    if (crack) { k *= 0.72; h = 0.3; }
+    if (n2 > 0.66) k *= 0.78; // Flicken
+    im.set(i, k * 1.02, k, k * 0.97, h);
+  });
+  return im.textures(1.6);
+});
+
+// Dschungelboden: Erde, Laub, Moos
+export const jungleGround = () => cached('jungle', () => {
+  const S = 1024, im = new Img(S);
+  im.each((x, y, u, v, i) => {
+    const n = fbm(u, v, 6, 5, 600), b = fbm(u, v, 48, 3, 601), leaf = fbm(u, v, 90, 2, 602);
+    const moss = smooth(0.4, 0.75, n) * 0.7;
+    let r = mix(0.54, 0.42, moss), g = mix(0.46, 0.48, moss), bb = mix(0.33, 0.27, moss);
+    const q = 0.88 + 0.2 * b;
+    const lf = smooth(0.7, 0.78, leaf) * 0.6;
+    r = mix(r, 0.5, lf); g = mix(g, 0.38, lf); bb = mix(bb, 0.2, lf); // Laub
+    im.set(i, r * q, g * q, bb * q, 0.4 + 0.3 * b + lf * 0.2);
+  });
+  return im.textures(2);
 });
 
 export const stone = () => cached('stone', () => {
