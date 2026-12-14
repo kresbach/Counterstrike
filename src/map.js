@@ -10,7 +10,18 @@ export const cellHeight = new Float32Array(W * H);
 export const roof = new Uint8Array(W * H);
 export const ROOF_H = 3.4;
 // r = Wasser mit Ufermauer (nicht begeh- oder überspringbar)
-export const HEIGHTS = { '#': 6, D: 6, c: 0.9, C: 2.3, p: 0.5, '.': 0, g: 0, w: 2.6, b: 1.15, S: 1.0, r: 1.3 };
+export const HEIGHTS = { '#': 6, D: 6, c: 0.9, C: 2.3, p: 0.5, '.': 0, g: 0, w: 2.6, b: 1.15, S: 1.0, r: 1.3,
+  // begehbare Ebenen (Treppen, Galerien): Stufen höchstens 0,55 m, herunterspringen geht immer
+  q: 1.0, k: 1.5, K: 2.0, u: 2.5, U: 3.0, Y: 3.35 };
+// Zeichen für begehbare erhöhte Flächen
+export const PLATFORM = new Set(['p', 'q', 'k', 'K', 'u', 'U', 'Y']);
+const WALK = new Set(['.', ...PLATFORM]);
+const MAX_UP = 0.56, MAX_DROP = 3.45;
+// Darf man von Zelle a nach Zelle b gehen (Stufe hoch / herunterspringen)?
+export function stepOK(ax, az, bx, bz) {
+  const d = cellH(bx, bz) - cellH(ax, az);
+  return d <= MAX_UP && d >= -MAX_DROP;
+}
 
 export const MAP = {};      // Beschreibung der aktiven Karte (Deko, Namen, Thema)
 export const SITES = {};
@@ -53,6 +64,8 @@ const OASE = {
     rect(18, 14, 9, 3);    // B-Tore
     rect(36, 22, 6, 4, 'p'); // Steg (erhöht)
     rect(38, 18, 4, 4, 'p'); // Steg-Aufgang
+    // Treppe auf den Wachposten über A (zum Herunterspringen), rechte Hälfte bleibt Durchgang
+    setMany([[38, 21], [39, 21]], 'q'); setMany([[38, 20], [39, 20]], 'k'); setMany([[38, 19], [39, 19]], 'K'); setMany([[38, 18], [39, 18]], 'u');
     setMany([[48, 40], [49, 40], [50, 40], [53, 40], [48, 41], [49, 41], [50, 41], [53, 41]], 'D');
     setMany([[27, 19], [28, 19], [31, 19]], 'D');
     setMany([[29, 16], [30, 16]], 'C');
@@ -478,7 +491,94 @@ const WERFT = {
   },
 };
 
-export const MAPS = { oase: OASE, altstadt: ALTSTADT, borgo: BORGO, tempel: TEMPEL, werft: WERFT };
+
+// ============== Karte 6: „Zitadelle“ (Wüstenfestung, drei Wege, Galerie und Brücke) ==============
+// Eigenes Layout: lange Ostgasse nach A, Mittelgang mit Treppe auf die Galerie (Brücke über die
+// Ostgasse, Absprung nach A), Westtunnel nach B mit Aussichtsplattform am Bombenplatz.
+const ZITADELLE = {
+  id: 'zitadelle', name: 'Zitadelle', theme: 'wueste',
+  build() {
+    rect(22, 53, 16, 8);   // T-Spawn
+    rect(24, 3, 12, 7);    // CT-Spawn
+    rect(42, 6, 16, 14);   // Bombenplatz A
+    rect(3, 7, 15, 12);    // Bombenplatz B
+    rect(38, 54, 15, 4);   // T -> Ostgasse
+    rect(50, 20, 5, 34);   // Ostgasse (lang)
+    rect(28, 20, 4, 33);   // Mittelgang
+    rect(28, 10, 4, 10);   // CT -> Mitte
+    rect(36, 3, 6, 3);     // CT -> A (versetzt, keine Sichtlinie quer über die Karte)
+    rect(42, 3, 3, 3);
+    rect(18, 5, 6, 3);     // CT -> B
+    rect(32, 19, 18, 4);   // Unterhof (Mitte -> A)
+    rect(55, 20, 3, 3);    // Absprungzone vor A
+    rect(10, 54, 12, 4);   // T -> Westtunnel
+    rect(10, 30, 4, 24);   // Westtunnel
+    rect(6, 19, 10, 11);   // B-Vorhof
+    rect(16, 24, 12, 3);   // Mitte -> B
+    // Galerie: Treppe vom Mittelgang hoch, Brücke über die Ostgasse, Sims über A
+    const stairs = ['p', 'q', 'k', 'K', 'u', 'U', 'Y'];
+    stairs.forEach((c, i) => rect(32 + i, 23, 1, 3, c));
+    rect(39, 23, 11, 3, 'Y');
+    rect(50, 23, 5, 3);    // Ostgasse unter der Brücke (Brückenplatte = Dach)
+    rect(55, 23, 3, 5, 'Y');
+    // Aussichtsplattform an B mit Treppe
+    ['p', 'q', 'k', 'K'].forEach((c, i) => rect(10 - i, 12, 1, 3, c));
+    rect(3, 12, 4, 3, 'u');
+    setMany([[50, 44], [51, 44]], 'D');
+    setMany([[28, 32], [29, 32]], 'D');
+    // Deckung
+    setMany([[46, 12], [47, 12], [52, 9], [12, 8], [13, 8], [31, 45], [52, 36], [20, 57], [57, 15]], 'C');
+    setMany([[44, 16], [45, 16], [54, 15], [48, 8], [8, 16], [15, 11], [16, 11], [30, 38], [53, 30], [40, 56], [24, 58], [33, 20], [26, 4], [11, 26], [39, 4]], 'c');
+    setMany([[4, 8], [57, 7], [37, 55], [12, 50], [35, 9]], 'b');
+    setMany([[51, 27], [52, 27], [29, 22], [8, 22], [9, 22]], 'S');
+    rect(32, 57, 4, 3, 'g');
+    roofRect(10, 36, 4, 10);
+    roofRect(50, 23, 5, 3);
+  },
+  sites: { A: [43, 7, 57, 19, [50, 14]], B: [4, 7, 17, 18, [13, 15]] },
+  buy: { T: [21, 52, 38, 61], CT: [23, 2, 36, 10] },
+  spawns: { T: [23, 54, 31, 59], CT: [25, 4, 34, 8] },
+  routes: {
+    A: [[[40, 55], [51, 55], [52, 46], [53, 33], [52, 21], [50, 15]], [[30, 50], [30, 27], [32, 24], [38, 24], [46, 24], [47, 21], [48, 15]]],
+    B: [[[24, 55], [12, 55], [12, 46], [12, 32], [10, 24], [12, 16]], [[30, 48], [30, 27], [22, 25], [14, 25], [12, 20], [13, 16]]],
+  },
+  ctHolds: {
+    A: [[[46, 9], [51, 21]], [[56, 17], [52, 22]], [[44, 18], [36, 21]], [[55, 9], [46, 21]]],
+    B: [[[5, 13], [11, 25]], [[16, 8], [21, 6]], [[16, 17], [14, 25]], [[9, 8], [10, 24]]],
+    MID: [[[30, 14], [30, 30]], [[27, 8], [30, 20]]],
+  },
+  tHolds: {
+    A: [[[46, 10], [39, 6]], [[54, 18], [52, 26]], [[56, 10], [40, 7]], [[45, 17], [36, 21]]],
+    B: [[[6, 8], [21, 6]], [[14, 9], [21, 6]], [[12, 17], [12, 25]], [[5, 13], [21, 6]]],
+  },
+  paved: (cx, cz) => inR(cx, cz, 28, 10, 31, 52) || inR(cx, cz, 32, 19, 49, 22),
+  concrete: () => false,
+  flag: (cx, cz) => inR(cx, cz, 42, 6, 57, 19) || inR(cx, cz, 3, 7, 17, 18),
+  beamAlongX: (cx, cz) => inR(cx, cz, 50, 23, 54, 25),
+  lamps: [[11.5, 38.5], [11.5, 43.5], [52, 24.5]],
+  lintels: [[59, 64.5, 8.4, 0]],
+  gardens: [[32, 57, 4, 3]],
+  signs: [
+    ['A →', '#c8a040', 76, 2.2, 106.02, 0], ['← B', '#c8a040', 46, 2.2, 106.02, 0],
+    ['A', '#c8a040', 101, 2.6, 12.02, 0, 1.6, 1.6], ['B', '#c8a040', 31, 2.6, 14.02, 0, 1.6, 1.6],
+  ],
+  loc(cx, cz) {
+    if (cz >= 53 && cx >= 22 && cx <= 37) return 'T-Spawn';
+    if (cz <= 9 && cx >= 24 && cx <= 35) return 'CT-Spawn';
+    if (cx >= 39 && cx <= 57 && cz >= 23 && cz <= 27) return cx >= 50 && cx <= 54 ? 'Brücke' : 'Galerie';
+    if (cx >= 32 && cx <= 38 && cz >= 23 && cz <= 25) return 'Treppe';
+    if (cx >= 50 && cx <= 54 && cz >= 20) return 'Ostgasse';
+    if (cx >= 32 && cx <= 49 && cz >= 19 && cz <= 22) return 'Unterhof';
+    if (cx >= 28 && cx <= 31 && cz >= 10) return 'Mittelgang';
+    if (cx >= 10 && cx <= 13 && cz >= 30) return 'Westtunnel';
+    if (cx <= 15 && cz >= 19 && cz <= 29) return 'B-Vorhof';
+    if (cx >= 16 && cx <= 27 && cz >= 24 && cz <= 26) return 'Mitte zu B';
+    if (cx >= 38 && cz >= 54) return 'Ostausgang';
+    return '';
+  },
+};
+
+export const MAPS = { oase: OASE, altstadt: ALTSTADT, borgo: BORGO, tempel: TEMPEL, werft: WERFT, zitadelle: ZITADELLE };
 
 function hsh(x, z) { let h = (Math.imul(x, 374761393) + Math.imul(z, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
 export const cellCenter = (cx, cz) => ({ x: (cx + 0.5) * CELL, z: (cz + 0.5) * CELL });
@@ -611,7 +711,7 @@ export function pointInSolid(x, y, z) {
 }
 
 // ---------------- Wegfindung (A* auf Raster) ----------------
-export function walkable(cx, cz) { return cellH(cx, cz) <= 0.55 && cellAt(cx, cz) !== 'g'; }
+export function walkable(cx, cz) { return WALK.has(cellAt(cx, cz)); }
 
 export function findPath(sx, sz, gx, gz) {
   let scx = Math.floor(sx / CELL), scz = Math.floor(sz / CELL);
@@ -653,8 +753,9 @@ export function findPath(sx, sz, gx, gz) {
     const x = i % W, z = (i / W) | 0;
     for (const [ddx, ddz, c] of dirs) {
       const nx = x + ddx, nz = z + ddz;
-      if (!walkable(nx, nz)) continue;
-      if (ddx && ddz && (!walkable(x + ddx, z) || !walkable(x, z + ddz))) continue;
+      if (!walkable(nx, nz) || !stepOK(x, z, nx, nz)) continue;
+      if (ddx && ddz && (!walkable(x + ddx, z) || !walkable(x, z + ddz) || !stepOK(x, z, x + ddx, z) || !stepOK(x, z, x, z + ddz)
+        || Math.abs(cellH(x + ddx, z) - cellH(x, z + ddz)) > MAX_UP)) continue;
       // Wände meiden: Zellen neben Hindernissen etwas teurer
       const ni = nz * W + nx;
       const ng = g[i] + c + wallPenalty(nx, nz);
@@ -686,11 +787,18 @@ export function walkLineClear(a, b, r = PLAYER_R + 0.05) {
   if (d < 0.01) return true;
   const nx = -dz / d, nz = dx / d;
   const steps = Math.ceil(d / 0.4);
+  let pcx = Math.floor(a.x / CELL), pcz = Math.floor(a.z / CELL);
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const x = a.x + dx * t, z = a.z + dz * t;
+    const ccx = Math.floor(x / CELL), ccz = Math.floor(z / CELL);
+    // Höhenwechsel nur über zulässige Stufen
+    if ((ccx !== pcx || ccz !== pcz) && !stepOK(pcx, pcz, ccx, ccz)) return false;
+    pcx = ccx; pcz = ccz;
+    const hc = cellH(ccx, ccz);
     for (const o of [-r, 0, r]) {
-      if (!walkable(Math.floor((x + nx * o) / CELL), Math.floor((z + nz * o) / CELL))) return false;
+      const ox = Math.floor((x + nx * o) / CELL), oz = Math.floor((z + nz * o) / CELL);
+      if (!walkable(ox, oz) || cellH(ox, oz) - hc > MAX_UP) return false;
     }
   }
   return true;
@@ -698,9 +806,10 @@ export function walkLineClear(a, b, r = PLAYER_R + 0.05) {
 function smoothPath(start, pts) {
   const out = [];
   let cur = start, i = 0;
+  // linear: so weit vorwärts gehen, wie die Linie frei ist (früher quadratisch -> Ruckler bei langen Wegen)
   while (i < pts.length) {
-    let j = pts.length - 1;
-    while (j > i && !walkLineClear(cur, pts[j])) j--;
+    let j = i;
+    while (j + 1 < pts.length && walkLineClear(cur, pts[j + 1])) j++;
     out.push(pts[j]);
     cur = pts[j];
     i = j + 1;

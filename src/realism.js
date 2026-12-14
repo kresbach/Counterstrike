@@ -65,7 +65,7 @@ const POM = `
   {
     vec3 Vw = cameraPosition - vWPos;
     float dist = length(Vw);
-    float fade = 1.0 - smoothstep(12.0, 28.0, dist);
+    float fade = 1.0 - smoothstep(9.0, 22.0, dist);
     vec3 dp1 = dFdx(vWPos), dp2 = dFdy(vWPos);
     vec2 duv1 = dFdx(vMapUv), duv2 = dFdy(vMapUv);
     vec3 nc = cross(dp1, dp2);
@@ -80,13 +80,13 @@ const POM = `
         vec3 gv = (dp2perp * duv1.y + dp1perp * duv2.y) / det;
         float vn = max(dot(V, N), 0.18);
         vec2 offMax = vec2(dot(gu, -V), dot(gv, -V)) * (pomDepth * fade / vn);
-        float L = mix(20.0, 8.0, vn);
+        float L = mix(12.0, 6.0, vn);
         float dl = 1.0 / L;
         vec2 dOff = offMax * dl;
         vec2 uv = vMapUv;
         float cd = 0.0;
         float hd = 1.0 - textureGrad(pomHeight, uv, duv1, duv2).r;
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i < 12; i++) {
           if (cd >= hd || float(i) >= L) break;
           uv += dOff; cd += dl;
           hd = 1.0 - textureGrad(pomHeight, uv, duv1, duv2).r;
@@ -101,6 +101,11 @@ const POM = `
       }
     }
   }
+`;
+
+// Feine Normalen in der Ferne abflachen: verhindert Glitzern/Flimmern feiner Strukturen
+const NORMAL_FADE = `
+  normal = normalize(mix(normal, nonPerturbedNormal, smoothstep(14.0, 55.0, length(cameraPosition - vWPos)) * 0.75));
 `;
 
 let POM_ON = true;
@@ -133,9 +138,10 @@ export function weather(mat, kind = 'generic', pom = null) {
       const nrmCode = THREE.ShaderChunk.normal_fragment_maps.replaceAll('vNormalMapUv', '(pomUv + vNormalMapUv - vMapUv)');
       fs = fs
         .replace('#include <map_fragment>', 'float pomAO = 1.0;\n' + POM + mapCode + '\ndiffuseColor.rgb *= pomAO;\n' + look)
-        .replace('#include <normal_fragment_maps>', nrmCode);
+        .replace('#include <normal_fragment_maps>', nrmCode + NORMAL_FADE);
     } else {
       fs = fs.replace('#include <map_fragment>', '#include <map_fragment>\n' + look);
+      if (mat.normalMap) fs = fs.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + NORMAL_FADE);
     }
     if (kind === 'ground') fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + GROUND_ROUGH);
     sh.fragmentShader = fs;
@@ -175,8 +181,8 @@ export function createGradePass(sharp = 0.45) {
         // Vignette
         vec2 d = vUv - 0.5; d.x *= res.x / res.y;
         c *= 1.0 - smoothstep(0.35, 1.15, length(d)) * 0.42;
-        // Filmkorn
-        c += (h(vUv * res + fract(time) * 91.7) - 0.5) * 0.022;
+        // feines, ruhendes Dithering gegen Farbstufen (nicht animiert -> kein Flimmern)
+        c += (h(vUv * res) - 0.5) * 0.004;
         gl_FragColor = vec4(c, 1.0);
       }`,
   });

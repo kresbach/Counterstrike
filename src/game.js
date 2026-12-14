@@ -87,12 +87,15 @@ export class Game {
     const a = this.adapt || (this.adapt = { acc: 0, n: 0, t: 0, scale: 1 });
     // Auf „Ultra“ immer volle Auflösung (sonst wirkt das Bild verwaschen)
     if (this.quality === 'ultra' || dt <= 0 || dt >= 0.2) return;
+    // Größenwechsel kosten einen Ruckler (Puffer neu anlegen): nur selten und mit klarer Tendenz anpassen
     a.acc += dt; a.n++; a.t += dt;
-    if (a.t < 1.5) return;
+    if (a.t < 3) return;
     const avg = a.acc / a.n; a.acc = 0; a.n = 0; a.t = 0;
+    a.bad = avg > 1 / 45 ? (a.bad || 0) + 1 : 0;
+    a.good = avg < 1 / 80 ? (a.good || 0) + 1 : 0;
     let s = a.scale;
-    if (avg > 1 / 42) s = Math.max(0.75, s - 0.08);
-    else if (avg < 1 / 75) s = Math.min(1, s + 0.05);
+    if (a.bad >= 2) { s = Math.max(0.75, s - 0.125); a.bad = 0; }
+    else if (a.good >= 4) { s = Math.min(1, s + 0.125); a.good = 0; }
     if (Math.abs(s - a.scale) > 0.01) { a.scale = s; this.renderer.setPixelRatio(this.basePR * s); this.resize(); }
   }
 
@@ -996,7 +999,11 @@ export class Game {
       const gun = e.curGun();
       e.model.setWeapon(gid, gun && gun.silenced);
       // weit entfernte Figuren seltener animieren
-      const far = e.pos.distanceToSquared(cam.position) > 3600;
+      const d2 = e.pos.distanceToSquared(cam.position);
+      const far = d2 > 3600;
+      // Schatten nur für nahe Figuren (spart je Figur ~50 Draw-Calls im Schattendurchgang)
+      const sh = d2 < 484;
+      if (e.model.shadowOn !== sh) { e.model.shadowOn = sh; e.model.root.traverse((o) => { if (o.isMesh) o.castShadow = sh; }); }
       if (!far || (this.frameNo + e.id) % 2 === 0) e.model.update(e, far ? dt * 2 : dt, this.now);
       e.model.root.visible = e !== v;
     }

@@ -64,6 +64,34 @@ const VARIANTS = {
   ],
 };
 
+// Waffe in der Hand der Figuren: einmal je Waffe pro Material verschmelzen und zwischenspeichern
+// (vorher ~20-40 Einzelteile je Figur -> sehr viele Draw-Calls, und Neuaufbau bei jedem Waffenwechsel)
+const gunCache = new Map();
+function worldGun(key, id, silenced) {
+  let c = gunCache.get(key);
+  if (!c) {
+    const src = buildGun(id, { silenced, world: true });
+    src.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(src.matrixWorld).invert();
+    const byMat = new Map();
+    src.traverse((o) => {
+      if (!o.isMesh) return;
+      const g = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      const gi = g.index ? g.toNonIndexed() : g;
+      if (!byMat.has(o.material)) byMat.set(o.material, []);
+      byMat.get(o.material).push(gi);
+    });
+    c = { parts: [...byMat].map(([mat, list]) => ({ mat, geo: mergeGeometries(list, false) })).filter((q) => q.geo), userData: src.userData };
+    gunCache.set(key, c);
+  }
+  const g = new THREE.Group();
+  for (const { mat, geo } of c.parts) { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; g.add(m); }
+  g.userData = c.userData;
+  return g;
+}
+
 // ---------------- Geometrie-Helfer ----------------
 function part(parent, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
   const m = new THREE.Mesh(geo, mat);
@@ -375,8 +403,7 @@ export function createCharacter(team, seed = 0) {
       gunHolder.clear();
       this.gun = null;
       if (!id) { this.gunType = null; return; }
-      const g = buildGun(id, { silenced, world: true });
-      g.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
+      const g = worldGun(key, id, silenced);
       gunHolder.add(g);
       this.gun = g;
       this.gunType = WEAPONS[id].type;

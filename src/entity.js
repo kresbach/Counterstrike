@@ -4,7 +4,8 @@ import {
   U, CELL, GRAVITY, JUMP_VEL, STEP, PLAYER_R, STAND_H, CROUCH_H, EYE_STAND, EYE_CROUCH,
   FRICTION, STOPSPEED, ACCEL, AIRACCEL, AIR_WISH_CAP, WALK_MUL, CROUCH_MUL,
 } from './config.js';
-import { cellH } from './map.js';
+import { cellH, roofAt, ROOF_H } from './map.js';
+const DECK = ROOF_H + 0.4; // Oberseite von Dächern/Brücken (begehbar)
 import { WEAPONS, newGun } from './weapons.js';
 import { Sound } from './audio.js';
 
@@ -189,7 +190,12 @@ export class Entity {
     const tol = this.onGround ? STEP : 0.05;
     const x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL);
     const z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
-    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) if (cellH(cx, cz) > y + tol) return true;
+    const top = y + this.height();
+    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
+      if (cellH(cx, cz) > y + tol) return true;
+      // Brückenplatte: von der Seite nicht durchlaufbar, darunter und darauf frei
+      if (roofAt(cx, cz) && y + tol < DECK && top > ROOF_H) return true;
+    }
     return false;
   }
   groundH(x, z, y) {
@@ -200,6 +206,7 @@ export class Entity {
     for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
       const h = cellH(cx, cz);
       if (h <= y + STEP + 0.01 && h > g) g = h;
+      if (roofAt(cx, cz) && DECK <= y + STEP + 0.01 && y > ROOF_H - 0.12 && DECK > g) g = DECK;
     }
     return g;
   }
