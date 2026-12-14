@@ -1,9 +1,23 @@
-// Eigene Wüstenkarte "Oase": Rasterkarte mit zwei Bombenplätzen (A/B), drei Wegen.
+// Rasterkarten mit zwei Bombenplätzen (A/B). Mehrere eigene Karten, Auswahl im Menü.
+// Alle exportierten Tabellen werden beim Laden einer Karte in-place gefüllt,
+// damit andere Module ihre Referenzen behalten.
 import { CELL, PLAYER_R } from './config.js';
 
 export const W = 60;
 export const H = 64;
 export const grid = new Array(W * H).fill('#');
+export const cellHeight = new Float32Array(W * H);
+export const roof = new Uint8Array(W * H);
+export const ROOF_H = 3.4;
+export const HEIGHTS = { '#': 6, D: 6, c: 0.9, C: 2.3, p: 0.5, '.': 0, g: 0, w: 2.6, b: 1.15, S: 1.0 };
+
+export const MAP = {};      // Beschreibung der aktiven Karte (Deko, Namen, Thema)
+export const SITES = {};
+export const BUYZONES = {};
+export const SPAWNS = {};
+export const T_ROUTES = {};
+export const CT_HOLDS = {};
+export const T_HOLDS = {};
 
 function rect(x, z, w, h, ch = '.') {
   for (let zz = z; zz < z + h; zz++)
@@ -12,76 +26,246 @@ function rect(x, z, w, h, ch = '.') {
 }
 function set(x, z, ch) { grid[z * W + x] = ch; }
 function setMany(list, ch) { for (const [x, z] of list) set(x, z, ch); }
-
-// --- Räume & Gänge ausschneiden ---
-rect(22, 54, 16, 8);   // T-Spawn
-rect(38, 56, 10, 4);   // T -> Langer Weg
-rect(48, 20, 6, 40);   // Langer Weg
-rect(36, 6, 18, 14);   // Bombenplatz A
-rect(27, 32, 5, 22);   // Mitte
-rect(24, 24, 12, 8);   // Mittelplatz
-rect(27, 14, 5, 10);   // CT-Mitte
-rect(22, 4, 13, 10);   // CT-Spawn
-rect(35, 8, 1, 4);     // CT -> A
-rect(12, 6, 10, 4);    // CT -> B
-rect(4, 4, 14, 14);    // Bombenplatz B
-rect(10, 54, 12, 5);   // Tunneleingang
-rect(6, 30, 5, 29);    // Oberer Tunnel
-rect(4, 22, 11, 8);    // Tunnelhalle
-rect(8, 18, 4, 4);     // B-Eingang
-rect(11, 36, 16, 3);   // Unterer Tunnel
-rect(18, 14, 9, 3);    // B-Tore
-rect(36, 22, 6, 4, 'p'); // Steg (erhöht)
-rect(38, 18, 4, 4, 'p'); // Steg-Aufgang
-
-// Holztore am langen Weg
-setMany([[48, 40], [49, 40], [50, 40], [53, 40], [48, 41], [49, 41], [50, 41], [53, 41]], 'D');
-// Mitteltore
-setMany([[27, 19], [28, 19], [31, 19]], 'D');
-setMany([[29, 16], [30, 16]], 'C');
-
-// --- Kisten: c = niedrig (springbar), C = hoch ---
-setMany([[44, 11], [45, 11], [46, 11], [40, 14], [41, 14], [51, 8], [52, 17], [53, 17]], 'c');
-setMany([[45, 10], [46, 10], [52, 8]], 'C');
-setMany([[7, 7], [8, 7], [7, 8], [13, 10], [15, 15], [16, 15]], 'c');
-setMany([[12, 10], [12, 11], [5, 5], [6, 5]], 'C');
-setMany([[52, 27], [53, 27], [53, 28]], 'c');
-setMany([[50, 23]], 'C');
-setMany([[25, 29], [26, 29], [29, 27], [31, 46]], 'c');
-setMany([[34, 30]], 'C');
-setMany([[24, 56], [25, 56], [30, 60]], 'c');
-setMany([[35, 59], [43, 58]], 'C');
-setMany([[23, 6], [24, 6]], 'c');
-setMany([[33, 11]], 'C');
-setMany([[5, 23], [12, 28], [6, 44]], 'c');
-setMany([[13, 28], [10, 34]], 'C');
-
-// Innenhöfe hinter niedrigen Mauern (nicht begehbar, aber einsehbar)
-rect(33, 40, 12, 9, 'g'); setMany([[32, 41], [32, 42], [32, 43], [32, 44], [32, 45], [32, 46], [32, 47]], 'w');
-rect(13, 41, 13, 11, 'g'); setMany([[26, 43], [26, 44], [26, 45], [26, 46], [26, 47], [26, 48], [26, 49]], 'w');
-// Fässer & Sandsäcke
-setMany([[47, 59], [53, 59], [4, 29], [17, 4], [53, 6], [36, 6], [34, 4], [21, 58]], 'b');
-setMany([[47, 18], [48, 18], [10, 15], [11, 15], [24, 12], [25, 12]], 'S');
-
-export const HEIGHTS = { '#': 6, D: 6, c: 0.9, C: 2.3, p: 0.5, '.': 0, g: 0, w: 2.6, b: 1.15, S: 1.0 };
-
-// Sichtbare Gebäudehöhen: Blöcke unterschiedlich hoch (wirkt wie einzelne Häuser)
-function hsh(x, z) { let h = (Math.imul(x, 374761393) + Math.imul(z, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
-export const cellHeight = new Float32Array(W * H);
-for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
-  const ch = grid[z * W + x];
-  let hgt = HEIGHTS[ch];
-  if (ch === '#') hgt = 6 + [0, 1.5, 3, 1.5, 4.5, 0][Math.floor(hsh(Math.floor((x + 1) / 4), Math.floor((z + 2) / 5)) * 6)];
-  if (ch === 'D') hgt = 6;
-  cellHeight[z * W + x] = hgt;
-}
-// Überdachte Tunnelabschnitte
-export const ROOF_H = 3.4;
-export const roof = new Uint8Array(W * H);
 function roofRect(x, z, w, h) { for (let zz = z; zz < z + h; zz++) for (let xx = x; xx < x + w; xx++) roof[zz * W + xx] = 1; }
-roofRect(6, 32, 5, 9); roofRect(6, 43, 5, 10); roofRect(12, 36, 14, 3);
-export function roofAt(cx, cz) { return cx >= 0 && cz >= 0 && cx < W && cz < H && roof[cz * W + cx] === 1; }
+const inR = (cx, cz, x0, z0, x1, z1) => cx >= x0 && cx <= x1 && cz >= z0 && cz <= z1;
 
+// ======================= Karte 1: „Oase“ (Wüstenstadt) =======================
+const OASE = {
+  id: 'oase', name: 'Oase', theme: 'wueste',
+  build() {
+    rect(22, 54, 16, 8);   // T-Spawn
+    rect(38, 56, 10, 4);   // T -> Langer Weg
+    rect(48, 20, 6, 40);   // Langer Weg
+    rect(36, 6, 18, 14);   // Bombenplatz A
+    rect(27, 32, 5, 22);   // Mitte
+    rect(24, 24, 12, 8);   // Mittelplatz
+    rect(27, 14, 5, 10);   // CT-Mitte
+    rect(22, 4, 13, 10);   // CT-Spawn
+    rect(35, 8, 1, 4);     // CT -> A
+    rect(12, 6, 10, 4);    // CT -> B
+    rect(4, 4, 14, 14);    // Bombenplatz B
+    rect(10, 54, 12, 5);   // Tunneleingang
+    rect(6, 30, 5, 29);    // Oberer Tunnel
+    rect(4, 22, 11, 8);    // Tunnelhalle
+    rect(8, 18, 4, 4);     // B-Eingang
+    rect(11, 36, 16, 3);   // Unterer Tunnel
+    rect(18, 14, 9, 3);    // B-Tore
+    rect(36, 22, 6, 4, 'p'); // Steg (erhöht)
+    rect(38, 18, 4, 4, 'p'); // Steg-Aufgang
+    setMany([[48, 40], [49, 40], [50, 40], [53, 40], [48, 41], [49, 41], [50, 41], [53, 41]], 'D');
+    setMany([[27, 19], [28, 19], [31, 19]], 'D');
+    setMany([[29, 16], [30, 16]], 'C');
+    setMany([[44, 11], [45, 11], [46, 11], [40, 14], [41, 14], [51, 8], [52, 17], [53, 17]], 'c');
+    setMany([[45, 10], [46, 10], [52, 8]], 'C');
+    setMany([[7, 7], [8, 7], [7, 8], [13, 10], [15, 15], [16, 15]], 'c');
+    setMany([[12, 10], [12, 11], [5, 5], [6, 5]], 'C');
+    setMany([[52, 27], [53, 27], [53, 28]], 'c');
+    setMany([[50, 23]], 'C');
+    setMany([[25, 29], [26, 29], [29, 27], [31, 46]], 'c');
+    setMany([[34, 30]], 'C');
+    setMany([[24, 56], [25, 56], [30, 60]], 'c');
+    setMany([[35, 59], [43, 58]], 'C');
+    setMany([[23, 6], [24, 6]], 'c');
+    setMany([[33, 11]], 'C');
+    setMany([[5, 23], [12, 28], [6, 44]], 'c');
+    setMany([[13, 28], [10, 34]], 'C');
+    rect(33, 40, 12, 9, 'g'); setMany([[32, 41], [32, 42], [32, 43], [32, 44], [32, 45], [32, 46], [32, 47]], 'w');
+    rect(13, 41, 13, 11, 'g'); setMany([[26, 43], [26, 44], [26, 45], [26, 46], [26, 47], [26, 48], [26, 49]], 'w');
+    setMany([[47, 59], [53, 59], [4, 29], [17, 4], [53, 6], [36, 6], [34, 4], [21, 58]], 'b');
+    setMany([[47, 18], [48, 18], [10, 15], [11, 15], [24, 12], [25, 12]], 'S');
+    roofRect(6, 32, 5, 9); roofRect(6, 43, 5, 10); roofRect(12, 36, 14, 3);
+  },
+  sites: { A: [40, 8, 50, 16, [43, 13]], B: [5, 5, 14, 14, [9, 10]] },
+  buy: { T: [22, 53, 38, 62], CT: [21, 3, 35, 14] },
+  spawns: { T: [23, 55, 36, 60], CT: [23, 5, 33, 12] },
+  routes: {
+    A: [[[42, 57], [51, 50], [51, 38], [51, 26]], [[29, 45], [29, 34], [31, 27], [38, 23], [39, 19]]],
+    B: [[[18, 56], [8, 50], [8, 36], [9, 26], [9, 20]], [[29, 45], [29, 38], [18, 37], [8, 33], [9, 26], [9, 20]]],
+  },
+  ctHolds: {
+    A: [[[42, 9], [51, 21]], [[38, 16], [39, 22]], [[49, 13], [51, 24]], [[44, 17], [39, 23]]],
+    B: [[[8, 11], [9, 19]], [[14, 8], [9, 19]], [[5, 15], [9, 20]], [[16, 12], [22, 15]]],
+    MID: [[[29, 14], [29, 25]], [[25, 15], [29, 24]]],
+  },
+  tHolds: {
+    A: [[[42, 8], [35, 10]], [[47, 15], [40, 20]], [[50, 11], [51, 25]], [[38, 12], [35, 9]]],
+    B: [[[6, 7], [13, 7]], [[14, 14], [19, 15]], [[9, 13], [12, 7]], [[16, 9], [21, 8]]],
+  },
+  paved: (cx, cz) => inR(cx, cz, 36, 6, 53, 19) || inR(cx, cz, 4, 4, 17, 17) || inR(cx, cz, 22, 4, 34, 13) ||
+    inR(cx, cz, 24, 24, 35, 31) || inR(cx, cz, 27, 14, 31, 23) || inR(cx, cz, 22, 54, 37, 61),
+  concrete: (cx, cz) => inR(cx, cz, 11, 36, 26, 38),
+  beamAlongX: (cx, cz) => cx >= 12 && cz >= 36 && cz <= 38,
+  lamps: [[8.5, 36.5], [8.5, 49.5], [18.5, 37.5], [8.5, 45.5]],
+  lintels: [[104, 82, 4.4, 0], [60, 39, 4.4, 0]],
+  gardens: [[33, 40, 12, 9], [13, 41, 13, 11]],
+  signs: [
+    ['A →', '#c23020', 66, 2.2, 48.02, 0], ['← B', '#c23020', 49, 2.2, 108.02, 0], ['A →', '#c23020', 71, 2.2, 108.02, 0],
+    ['A', '#c23020', 71.98, 2.6, 19, -Math.PI / 2, 1.6, 1.6], ['B', '#c23020', 36.02, 2.6, 12, Math.PI / 2, 1.6, 1.6],
+    ['OASE', '#2a6a9a', 21.98, 2.0, 66, -Math.PI / 2, 3, 1.5], ['ZONE 7', '#3a7a3a', 95.98, 2.0, 90, -Math.PI / 2, 2.6, 1.3],
+    ['SANDSTURM', '#d08a20', 53.98, 2.4, 60, -Math.PI / 2, 3.6, 1.6],
+  ],
+  loc(cx, cz) {
+    if (cz >= 53 && cx >= 22 && cx < 38) return 'T-Spawn';
+    if (cz <= 13 && cx >= 21 && cx < 35) return 'CT-Spawn';
+    if (cx >= 48 && cz >= 20) return 'Langer Weg';
+    if (cx >= 38 && cz >= 55) return 'Weg zum langen Gang';
+    if (cx >= 36 && cz >= 18 && cz < 26) return 'Steg';
+    if (cx >= 27 && cx < 32 && cz >= 32) return 'Mitte';
+    if (cx >= 24 && cx < 36 && cz >= 24 && cz < 32) return 'Mittelplatz';
+    if (cx >= 27 && cx < 32 && cz >= 14 && cz < 24) return 'CT-Mitte';
+    if (cx >= 18 && cx < 27 && cz >= 14 && cz < 17) return 'B-Tore';
+    if (cz >= 36 && cz < 39 && cx >= 11 && cx < 27) return 'Unterer Tunnel';
+    if (cx < 15 && cz >= 22 && cz < 30) return 'Tunnelhalle';
+    if (cx < 12 && cz >= 30) return 'Oberer Tunnel';
+    if (cz >= 54 && cx < 22) return 'Tunneleingang';
+    if (cx >= 36 && cz < 20) return 'A-Zugang';
+    if (cx < 22 && cz < 22) return 'B-Bereich';
+    return '';
+  },
+};
+
+// ================ Karte 2: „Altstadt“ (mediterrane Hafenstadt) ================
+// Eigenes Layout: Marktplatz in der Mitte, Kirchhof (B) im Westen über einen
+// überdachten Kellergang, Hafenmarkt (A) im Osten über die lange Hafengasse.
+const ALTSTADT = {
+  id: 'altstadt', name: 'Altstadt', theme: 'mediterran',
+  build() {
+    rect(24, 54, 14, 8);   // T-Spawn (Hafenplatz)
+    rect(38, 56, 12, 4);   // T -> Hafengasse
+    rect(47, 30, 4, 30);   // Hafengasse (lang)
+    rect(42, 26, 9, 4);    // Knick der Hafengasse
+    rect(42, 21, 4, 5);    // Bogen zum Hafenmarkt
+    rect(40, 8, 15, 13);   // Bombenplatz A (Hafenmarkt)
+    rect(28, 38, 4, 16);   // Mittelgasse
+    rect(22, 28, 16, 10);  // Marktplatz
+    rect(34, 22, 8, 6);    // Kurzer Weg zu A (Arkaden)
+    rect(28, 11, 4, 17);   // Rathausgasse (CT-Mitte)
+    rect(24, 3, 12, 8);    // CT-Spawn (Rathausplatz)
+    rect(36, 6, 4, 4);     // CT -> A
+    rect(19, 7, 5, 3);     // CT -> B
+    rect(5, 6, 14, 12);    // Bombenplatz B (Kirchhof)
+    rect(12, 55, 12, 4);   // T -> Keller
+    rect(8, 36, 5, 23);    // Kellergang (überdacht)
+    rect(5, 26, 12, 10);   // Weinkeller-Halle
+    rect(8, 18, 5, 8);     // Kirchgasse
+    rect(16, 30, 6, 3);    // Verbindung Marktplatz -> Halle
+    rect(50, 9, 4, 4, 'p'); // Balkon am Hafenmarkt (erhöht)
+    rect(12, 26, 3, 2, 'p'); // Podest in der Halle
+    // Tore
+    setMany([[47, 42], [48, 42], [50, 42]], 'D');
+    setMany([[28, 18], [31, 18]], 'D');
+    // Kisten
+    setMany([[44, 12], [45, 12], [44, 13], [51, 16], [52, 16], [47, 19]], 'c');
+    setMany([[45, 13], [41, 10]], 'C');
+    setMany([[9, 9], [10, 9], [9, 10], [15, 14], [16, 14], [13, 7]], 'c');
+    setMany([[10, 10], [6, 15]], 'C');
+    setMany([[24, 30], [25, 30], [36, 31]], 'c');
+    setMany([[35, 33], [23, 36]], 'C');
+    setMany([[48, 48], [44, 28]], 'c');
+    setMany([[50, 35]], 'C');
+    setMany([[7, 28], [6, 33]], 'c');
+    setMany([[15, 34]], 'C');
+    setMany([[26, 57], [27, 57], [33, 60]], 'c');
+    setMany([[36, 59]], 'C');
+    setMany([[25, 5]], 'c');
+    setMany([[33, 8]], 'C');
+    // Innenhöfe mit Gärten hinter niedrigen Mauern
+    rect(33, 39, 12, 10, 'g'); setMany([[32, 40], [32, 41], [32, 42], [32, 43], [32, 44], [32, 45], [32, 46], [32, 47]], 'w');
+    rect(14, 40, 13, 11, 'g'); setMany([[27, 41], [27, 42], [27, 43], [27, 44], [27, 45], [27, 46], [27, 47], [27, 48]], 'w');
+    // Fässer & Sandsäcke
+    setMany([[49, 57], [37, 26], [6, 7], [18, 16], [24, 4], [13, 57], [53, 20]], 'b');
+    setMany([[43, 24], [44, 24], [11, 22], [12, 22], [24, 9], [35, 9]], 'S');
+    roofRect(8, 38, 5, 8); roofRect(8, 48, 5, 9); roofRect(16, 30, 6, 3); roofRect(47, 44, 4, 5);
+  },
+  sites: { A: [41, 9, 53, 19, [46, 15]], B: [6, 7, 17, 16, [11, 12]] },
+  buy: { T: [23, 53, 38, 62], CT: [23, 2, 36, 11] },
+  spawns: { T: [25, 55, 36, 60], CT: [25, 4, 34, 9] },
+  routes: {
+    A: [[[42, 57], [48, 50], [49, 32], [44, 27], [43, 22]], [[30, 48], [30, 40], [30, 31], [37, 24], [43, 23]]],
+    B: [[[18, 57], [10, 50], [10, 38], [10, 30], [10, 20]], [[30, 48], [30, 40], [26, 31], [18, 31], [10, 29], [10, 20]]],
+  },
+  ctHolds: {
+    A: [[[46, 10], [43, 22]], [[53, 12], [43, 22]], [[41, 17], [36, 24]], [[49, 18], [43, 23]]],
+    B: [[[10, 8], [10, 19]], [[16, 9], [10, 19]], [[6, 12], [10, 20]], [[17, 11], [10, 19]]],
+    MID: [[[29, 13], [30, 27]], [[26, 9], [29, 20]]],
+  },
+  tHolds: {
+    A: [[[42, 10], [37, 8]], [[47, 17], [43, 22]], [[53, 10], [43, 22]], [[40, 14], [37, 7]]],
+    B: [[[7, 8], [20, 8]], [[15, 10], [20, 8]], [[10, 14], [10, 20]], [[17, 13], [21, 8]]],
+  },
+  paved: (cx, cz) => !inR(cx, cz, 8, 36, 12, 58) && !inR(cx, cz, 5, 26, 16, 35),
+  concrete: (cx, cz) => inR(cx, cz, 5, 26, 16, 35),
+  flag: (cx, cz) => inR(cx, cz, 40, 8, 54, 20) || inR(cx, cz, 22, 28, 37, 37) || inR(cx, cz, 24, 3, 35, 10),
+  beamAlongX: (cx, cz) => cz >= 30 && cz <= 32 && cx >= 16 && cx <= 21,
+  lamps: [[10.5, 41.5], [10.5, 52.5], [18.5, 31.5], [49, 46.5], [10.5, 30.5]],
+  lintels: [[98, 85, 8.4, 0], [60, 37, 8.4, 0]],
+  gardens: [[33, 39, 12, 10], [14, 40, 13, 11]],
+  signs: [
+    ['A →', '#1d5fa8', 93.98, 2.2, 112, -Math.PI / 2], ['← B', '#1d5fa8', 47.98, 2.2, 112, -Math.PI / 2],
+    ['A', '#1d5fa8', 83.98, 2.6, 48, -Math.PI / 2, 1.6, 1.6], ['B', '#1d5fa8', 26.02, 2.6, 40, Math.PI / 2, 1.6, 1.6],
+    ['MERCATO', '#b8502c', 44.02, 2.6, 66, Math.PI / 2, 3.4, 1.5], ['PORTO', '#2a6a9a', 101.98, 2.4, 80, -Math.PI / 2, 3, 1.4],
+    ['ALTSTADT', '#7a4a20', 75.98, 2.4, 64, -Math.PI / 2, 3.6, 1.5],
+  ],
+  loc(cx, cz) {
+    if (cz >= 53 && cx >= 23 && cx < 38) return 'T-Spawn (Hafenplatz)';
+    if (cz <= 11 && cx >= 23 && cx < 36) return 'CT-Spawn (Rathaus)';
+    if (cx >= 46 && cz >= 30) return 'Hafengasse';
+    if (cx >= 38 && cz >= 55) return 'Weg zur Hafengasse';
+    if (cx >= 42 && cz >= 21 && cz < 30) return 'Bogen';
+    if (cx >= 34 && cz >= 22 && cz < 28) return 'Arkaden';
+    if (cx >= 28 && cx < 32 && cz >= 38) return 'Mittelgasse';
+    if (cx >= 22 && cx < 38 && cz >= 28 && cz < 38) return 'Marktplatz';
+    if (cx >= 28 && cx < 32 && cz >= 11 && cz < 28) return 'Rathausgasse';
+    if (cx >= 16 && cx < 22 && cz >= 30 && cz < 33) return 'Durchgang';
+    if (cx < 17 && cz >= 26 && cz < 36) return 'Weinkeller';
+    if (cx < 13 && cz >= 36) return 'Kellergang';
+    if (cz >= 54 && cx < 24) return 'Kellereingang';
+    if (cx < 13 && cz >= 18 && cz < 26) return 'Kirchgasse';
+    if (cx >= 36 && cz < 21) return 'A-Zugang';
+    if (cx < 24 && cz < 18) return 'B-Bereich';
+    return '';
+  },
+};
+
+export const MAPS = { oase: OASE, altstadt: ALTSTADT };
+
+function hsh(x, z) { let h = (Math.imul(x, 374761393) + Math.imul(z, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+export const cellCenter = (cx, cz) => ({ x: (cx + 0.5) * CELL, z: (cz + 0.5) * CELL });
+const zone = (x0, z0, x1, z1, plant) => ({
+  x0: x0 * CELL, z0: z0 * CELL, x1: (x1 + 1) * CELL, z1: (z1 + 1) * CELL,
+  center: { x: ((x0 + x1 + 1) / 2) * CELL, z: ((z0 + z1 + 1) / 2) * CELL },
+  plant: cellCenter(plant[0], plant[1]),
+});
+const replace = (obj, val) => { for (const k of Object.keys(obj)) delete obj[k]; Object.assign(obj, val); };
+const pts = (list) => list.map(([x, z]) => cellCenter(x, z));
+
+export function loadMap(id) {
+  const def = MAPS[id] || OASE;
+  grid.fill('#'); roof.fill(0);
+  def.build();
+  for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
+    const ch = grid[z * W + x];
+    let hgt = HEIGHTS[ch];
+    // Blöcke unterschiedlich hoch (wirkt wie einzelne Häuser)
+    if (ch === '#') hgt = 6 + [0, 1.5, 3, 1.5, 4.5, 0][Math.floor(hsh(Math.floor((x + 1) / 4), Math.floor((z + 2) / 5)) * 6)];
+    if (ch === 'D') hgt = 6;
+    cellHeight[z * W + x] = hgt;
+  }
+  replace(MAP, def);
+  replace(SITES, { A: zone(...def.sites.A), B: zone(...def.sites.B) });
+  const bz = (b) => ({ x0: b[0] * CELL, z0: b[1] * CELL, x1: b[2] * CELL, z1: b[3] * CELL });
+  replace(BUYZONES, { T: bz(def.buy.T), CT: bz(def.buy.CT) });
+  replace(SPAWNS, {
+    T: freeCells(...def.spawns.T).filter((_, i) => i % 3 === 0),
+    CT: freeCells(...def.spawns.CT).filter((_, i) => i % 3 === 0),
+  });
+  replace(T_ROUTES, { A: def.routes.A.map(pts), B: def.routes.B.map(pts) });
+  const holds = (h) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k, v.map(([a, b]) => [cellCenter(...a), cellCenter(...b)])]));
+  replace(CT_HOLDS, holds(def.ctHolds));
+  replace(T_HOLDS, holds(def.tHolds));
+}
+
+export function roofAt(cx, cz) { return cx >= 0 && cz >= 0 && cx < W && cz < H && roof[cz * W + cx] === 1; }
 export function cellAt(cx, cz) {
   if (cx < 0 || cz < 0 || cx >= W || cz >= H) return '#';
   return grid[cz * W + cx];
@@ -91,18 +275,7 @@ export function cellH(cx, cz) {
   return cellHeight[cz * W + cx];
 }
 export function heightAtWorld(x, z) { return cellH(Math.floor(x / CELL), Math.floor(z / CELL)); }
-export const cellCenter = (cx, cz) => ({ x: (cx + 0.5) * CELL, z: (cz + 0.5) * CELL });
 
-// Bombenplätze (Zellen-Bereiche, inklusive)
-const zone = (x0, z0, x1, z1, plant) => ({
-  x0: x0 * CELL, z0: z0 * CELL, x1: (x1 + 1) * CELL, z1: (z1 + 1) * CELL,
-  center: { x: ((x0 + x1 + 1) / 2) * CELL, z: ((z0 + z1 + 1) / 2) * CELL },
-  plant: cellCenter(plant[0], plant[1]),
-});
-export const SITES = {
-  A: zone(40, 8, 50, 16, [43, 13]),
-  B: zone(5, 5, 14, 14, [9, 10]),
-};
 export function siteAt(x, z) {
   for (const k of ['A', 'B']) {
     const s = SITES[k];
@@ -110,48 +283,17 @@ export function siteAt(x, z) {
   }
   return null;
 }
-
-export const BUYZONES = {
-  T: { x0: 22 * CELL, z0: 53 * CELL, x1: 38 * CELL, z1: 62 * CELL },
-  CT: { x0: 21 * CELL, z0: 3 * CELL, x1: 35 * CELL, z1: 14 * CELL },
-};
 export function inBuyZone(team, x, z) {
   const b = BUYZONES[team];
   return x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1;
 }
-
 function freeCells(x0, z0, x1, z1) {
   const out = [];
   for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (cellAt(x, z) === '.') out.push(cellCenter(x, z));
   return out;
 }
-export const SPAWNS = {
-  T: freeCells(23, 55, 36, 60).filter((_, i) => i % 3 === 0),
-  CT: freeCells(23, 5, 33, 12).filter((_, i) => i % 3 === 0),
-};
 
-const P = (x, z) => cellCenter(x, z);
-// Routen der Terroristen zu den Bombenplätzen
-export const T_ROUTES = {
-  A: [
-    [P(42, 57), P(51, 50), P(51, 38), P(51, 26)], // Langer Weg
-    [P(29, 45), P(29, 34), P(31, 27), P(38, 23), P(39, 19)], // Mitte -> Steg
-  ],
-  B: [
-    [P(18, 56), P(8, 50), P(8, 36), P(9, 26), P(9, 20)], // Tunnel
-    [P(29, 45), P(29, 38), P(18, 37), P(8, 33), P(9, 26), P(9, 20)], // Mitte -> unterer Tunnel
-  ],
-};
-// Haltepositionen [Position, Blickziel]
-export const CT_HOLDS = {
-  A: [[P(42, 9), P(51, 21)], [P(38, 16), P(39, 22)], [P(49, 13), P(51, 24)], [P(44, 17), P(39, 23)]],
-  B: [[P(8, 11), P(9, 19)], [P(14, 8), P(9, 19)], [P(5, 15), P(9, 20)], [P(16, 12), P(22, 15)]],
-  MID: [[P(29, 14), P(29, 25)], [P(25, 15), P(29, 24)]],
-};
-export const T_HOLDS = {
-  A: [[P(42, 8), P(35, 10)], [P(47, 15), P(40, 20)], [P(50, 11), P(51, 25)], [P(38, 12), P(35, 9)]],
-  B: [[P(6, 7), P(13, 7)], [P(14, 14), P(19, 15)], [P(9, 13), P(12, 7)], [P(16, 9), P(21, 8)]],
-};
+loadMap('oase');
 
 // ---------------- Raycast durch das Raster (3D-DDA) ----------------
 export function isPenetrable(ch) { return ch === 'c' || ch === 'C' || ch === 'D'; }

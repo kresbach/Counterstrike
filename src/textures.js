@@ -125,7 +125,9 @@ function cached(key, fn) { if (!cache.has(key)) cache.set(key, fn()); return cac
 // ================= Bautexturen =================
 export const plaster = (variant = 0) => cached('plaster' + variant, () => {
   const S = 1024, im = new Img(S);
-  const tints = [[0.86, 0.73, 0.55], [0.84, 0.76, 0.62], [0.80, 0.66, 0.50], [0.88, 0.80, 0.68]];
+  // 0–3: Wüstenputz, 4–7: mediterran (gekalkt, Pastell, Terrakotta)
+  const tints = [[0.86, 0.73, 0.55], [0.84, 0.76, 0.62], [0.80, 0.66, 0.50], [0.88, 0.80, 0.68],
+    [0.92, 0.90, 0.85], [0.91, 0.84, 0.70], [0.86, 0.66, 0.52], [0.93, 0.83, 0.71]];
   const base = tints[variant % tints.length];
   const sd = 10 + variant * 100;
   im.each((x, y, u, v, i) => {
@@ -135,7 +137,7 @@ export const plaster = (variant = 0) => cached('plaster' + variant, () => {
     if (dirt > 0.6) k *= 1 - (dirt - 0.6) * 0.9;
     let r = base[0] * k, g = base[1] * k, b = base[2] * k;
     let h = 0.62 + 0.1 * n2 + 0.08 * n1;
-    const T = 0.66;
+    const T = 0.70; // weniger, kleinere Abplatzungen
     if (chip > T - 0.015) {
       // abgeplatzter Putz: Mauerwerk darunter
       const bu = u * 8, row = Math.floor(v * 20), bv = v * 20;
@@ -384,11 +386,12 @@ export const palmLeaf = () => cached('palm', () => {
 export const grassDry = () => cached('grass', () => {
   const S = 512, im = new Img(S);
   im.each((x, y, u, v, i) => {
-    const n = fbm(u, v, 8, 5, 160), b = fbm(u, v, 64, 2, 161);
-    const g2 = n > 0.5;
-    const q = 0.8 + 0.3 * b;
-    if (g2) im.set(i, 0.6 * q, 0.55 * q, 0.3 * q, 0.6 + 0.2 * b);
-    else im.set(i, 0.6 * q, 0.48 * q, 0.32 * q, 0.4 + 0.1 * b);
+    // trockene Wiese: weiche Übergänge statt harter Flecken (wirkte wie Tarnmuster)
+    const n = fbm(u, v, 6, 5, 160), b = fbm(u, v, 64, 2, 161), blade = fbm(u, v, 160, 2, 162);
+    const t = smooth(0.35, 0.7, n);
+    const q = 0.86 + 0.18 * b + 0.12 * (blade - 0.5);
+    const r = mix(0.58, 0.50, t), g = mix(0.50, 0.52, t), bb = mix(0.32, 0.28, t);
+    im.set(i, r * q, g * q, bb * q, 0.45 + 0.25 * b + 0.15 * blade);
   });
   return im.textures(2);
 });

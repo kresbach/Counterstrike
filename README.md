@@ -16,6 +16,7 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
 - Rückstoß- und Streuungsmodell (Bewegung, Sprung, Ducken, Dauerfeuer), Trefferzonen (Kopf ×4), Weste/Helm, Durchschuss durch Kisten und Holztore
 - Geldsystem mit Kill-Prämien, Sieg-/Niederlagenbonus, Kaufmenü (B) in der Kaufzone
 - Bombe legen (E) auf A/B, entschärfen (E, 10 s, mit Set 5 s, auch aus 1–2 m Abstand), 35 s Zünder
+- Zwei eigene Karten, im Menü wählbar: **Oase** (Wüstenstadt mit Tunneln und Palmenhöfen) und **Altstadt** (mediterrane Hafenstadt: Marktplatz in der Mitte, Kirchhof B über einen überdachten Kellergang, Hafenmarkt A über die lange Hafengasse und die Arkaden)
 - Startzeit zum Waffenkauf im Menü einstellbar (3–20 s, Standard 10 s)
 - Bots in drei Stufen – Einfach, Mittel, Schwer – oder „Gemischt“ (jeder Bot mit eigener Stufe, sichtbar in der Punkteliste). Die Stufen unterscheiden sich in Reaktionszeit, Treffsicherheit, Kopfschüssen, Rückstoßkontrolle, Sichtfeld, Gehör, Ausweichen, Granateneinsatz und Kaufverhalten. Außerdem: Routenplanung (A*), Teamtaktik (Plätze halten, Rotieren, Bombe holen), Gehör, Granaten
 - Radar, Killfeed, Punkteliste (Tab), Zuschauermodus nach dem Tod, Seitenwechsel nach 15 Runden, Sieg mit 16 Runden

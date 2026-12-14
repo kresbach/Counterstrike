@@ -68,9 +68,10 @@ const POM = `
     float fade = 1.0 - smoothstep(12.0, 28.0, dist);
     vec3 dp1 = dFdx(vWPos), dp2 = dFdy(vWPos);
     vec2 duv1 = dFdx(vMapUv), duv2 = dFdy(vMapUv);
-    if (fade > 0.0) {
+    vec3 nc = cross(dp1, dp2);
+    if (fade > 0.0 && dot(nc, nc) > 1e-16) {
       vec3 V = Vw / dist;
-      vec3 N = normalize(cross(dp1, dp2));
+      vec3 N = normalize(nc);
       if (dot(N, V) < 0.0) N = -N;
       vec3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
       float det = dot(dp1, dp2perp);

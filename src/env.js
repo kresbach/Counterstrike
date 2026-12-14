@@ -143,7 +143,13 @@ export function createDust(scene) {
   for (let i = 0; i < N; i++) { pos[i * 3] = (Math.random() - 0.5) * 40; pos[i * 3 + 1] = Math.random() * 7; pos[i * 3 + 2] = (Math.random() - 0.5) * 40; }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const m = new THREE.PointsMaterial({ color: 0xfff0d0, size: 0.035, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
+  // runde, weiche Partikel; Größe auf dem Bildschirm begrenzt (sonst große Quadrate direkt vor der Kamera)
+  const dc = document.createElement('canvas'); dc.width = dc.height = 32;
+  const dg = dc.getContext('2d'); const gr = dg.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  dg.fillStyle = gr; dg.fillRect(0, 0, 32, 32);
+  const m = new THREE.PointsMaterial({ color: 0xfff0d0, size: 0.035, map: new THREE.CanvasTexture(dc), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending });
+  m.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>\n  gl_PointSize = min(gl_PointSize, 3.5);'); };
   const pts = new THREE.Points(g, m);
   pts.frustumCulled = false;
   scene.add(pts);

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { CELL, ROUND, MONEY, BOT_NAMES, PLAYER_R, U, GRAVITY } from './config.js';
 import {
-  raycastWorld, lineOfSight, pointInSolid, SITES, siteAt, SPAWNS, inBuyZone, T_ROUTES, CT_HOLDS, cellH, heightAtWorld,
+  raycastWorld, lineOfSight, pointInSolid, SITES, siteAt, SPAWNS, inBuyZone, T_ROUTES, CT_HOLDS, cellH, heightAtWorld, loadMap, MAP,
 } from './map.js';
 import { WEAPONS, EQUIP, newGun } from './weapons.js';
 import { Entity } from './entity.js';
@@ -23,6 +23,7 @@ const HIT_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 };
 export class Game {
   constructor(canvas, opts) {
     this.opts = opts;
+    loadMap(opts.map || 'oase');
     if (opts.freeze != null) ROUND.freeze = Math.max(1, Math.min(30, +opts.freeze || 10));
     this.canvas = canvas;
     this.now = 0;
@@ -898,22 +899,7 @@ export class Game {
     const cx = p.x / CELL, cz = p.z / CELL;
     const site = siteAt(p.x, p.z);
     if (site) return 'Bombenplatz ' + site;
-    if (cz >= 53 && cx >= 22 && cx < 38) return 'T-Spawn';
-    if (cz <= 13 && cx >= 21 && cx < 35) return 'CT-Spawn';
-    if (cx >= 48 && cz >= 20) return 'Langer Weg';
-    if (cx >= 38 && cz >= 55) return 'Weg zum langen Gang';
-    if (cx >= 36 && cz >= 18 && cz < 26) return 'Steg';
-    if (cx >= 27 && cx < 32 && cz >= 32) return 'Mitte';
-    if (cx >= 24 && cx < 36 && cz >= 24 && cz < 32) return 'Mittelplatz';
-    if (cx >= 27 && cx < 32 && cz >= 14 && cz < 24) return 'CT-Mitte';
-    if (cx >= 18 && cx < 27 && cz >= 14 && cz < 17) return 'B-Tore';
-    if (cz >= 36 && cz < 39 && cx >= 11 && cx < 27) return 'Unterer Tunnel';
-    if (cx < 15 && cz >= 22 && cz < 30) return 'Tunnelhalle';
-    if (cx < 12 && cz >= 30) return 'Oberer Tunnel';
-    if (cz >= 54 && cx < 22) return 'Tunneleingang';
-    if (cx >= 36 && cz < 20) return 'A-Zugang';
-    if (cx < 22 && cz < 22) return 'B-Bereich';
-    return '';
+    return MAP.loc(Math.floor(cx), Math.floor(cz));
   }
 
   update(dt) {

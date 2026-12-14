@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CELL } from './config.js';
-import { W, H, cellAt, cellH, SITES, roofAt, ROOF_H } from './map.js';
+import { W, H, cellAt, cellH, SITES, roofAt, ROOF_H, MAP } from './map.js';
 import * as TX from './textures.js';
 import { weather } from './realism.js';
 
@@ -78,7 +78,7 @@ function faceFrame(cx, cz, d) {
 
 export function buildWorld(scene, quality) {
   const T = {
-    plaster: [0, 1, 2, 3].map((v) => TX.plaster(v)), stone: TX.stone(), sand: TX.sand(), cobbles: TX.cobbles(),
+    plaster: [0, 1, 2, 3].map((v) => TX.plaster(v + (MAP.theme === 'mediterran' ? 4 : 0))), stone: TX.stone(), sand: TX.sand(), cobbles: TX.cobbles(),
     flag: TX.flagstones(), concrete: TX.concrete(), crate: [0, 1, 2].map((v) => TX.crateWood(v)), door: TX.doorWood(),
     burlap: TX.burlap(), bark: TX.bark(), grass: TX.grassDry(),
   };
@@ -87,14 +87,15 @@ export function buildWorld(scene, quality) {
     plaster0: std(T.plaster[0], { vertexColors: true }), plaster1: std(T.plaster[1], { vertexColors: true }),
     plaster2: std(T.plaster[2], { vertexColors: true }), plaster3: std(T.plaster[3], { vertexColors: true }),
     stoneV: std(T.stone, { vertexColors: true }), doorV: std(T.door, { vertexColors: true, roughness: 0.8 }),
-    flagV: std(T.flag, { vertexColors: true }),
+    flagV: std(T.flag, { vertexColors: true, color: 0xcdbb9c }),
     sandF: std(T.sand, { vertexColors: true, roughness: 1 }), cobF: std(T.cobbles, { vertexColors: true, roughness: 0.88, color: 0xd6ccb8 }),
-    conF: std(T.concrete, { vertexColors: true }), grassF: std(T.grass, { vertexColors: true, roughness: 1 }),
+    conF: std(T.concrete, { vertexColors: true, color: 0xe6d6b8, roughness: 1, envMapIntensity: 0.5 }), flagF: std(T.flag, { vertexColors: true, roughness: 0.82, color: 0xcdbfa6 }), grassF: std(T.grass, { vertexColors: true, roughness: 1 }),
     stone: std(T.stone), concrete: std(T.concrete), door: std(T.door, { roughness: 0.8 }),
     wood: std(T.crate[1], { roughness: 0.85 }), bark: std(T.bark),
     glass: new THREE.MeshStandardMaterial({ color: 0x18222a, roughness: 0.08, metalness: 0.9 }),
     glassDark: new THREE.MeshStandardMaterial({ color: 0x0d0f11, roughness: 0.6 }),
-    iron: new THREE.MeshStandardMaterial({ color: 0x2b2a28, roughness: 0.45, metalness: 0.85 }),
+    iron: new THREE.MeshStandardMaterial({ color: 0x4a4744, roughness: 0.55, metalness: 0.55 }),
+    pipe: new THREE.MeshStandardMaterial({ color: 0x9a9890, roughness: 0.6, metalness: 0.35 }),
     metalLight: new THREE.MeshStandardMaterial({ color: 0xbfc2c2, roughness: 0.4, metalness: 0.7 }),
     cable: new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.7 }),
     lamp: new THREE.MeshStandardMaterial({ color: 0xffd9a0, emissive: 0xffc070, emissiveIntensity: 2.5 }),
@@ -119,7 +120,7 @@ export function buildWorld(scene, quality) {
   weather(mats.roofTop, 'wall', P(T.concrete, 0.008)); weather(mats.concrete, 'wall', P(T.concrete, 0.008));
   weather(mats.sandF, 'ground', P(T.sand, 0.018)); weather(mats.cobF, 'ground', P(T.cobbles, 0.04));
   weather(mats.conF, 'ground', P(T.concrete, 0.008)); weather(mats.grassF, 'ground', P(T.grass, 0.012));
-  weather(mats.flagV, 'ground', P(T.flag, 0.025));
+  weather(mats.flagV, 'ground', P(T.flag, 0.025)); weather(mats.flagF, 'ground', P(T.flag, 0.025));
   weather(mats.wood, 'generic', P(T.crate[1], 0.012));
   for (const k of ['burlap', 'bark', 'pot']) weather(mats[k], 'generic');
 
@@ -237,15 +238,13 @@ export function buildWorld(scene, quality) {
   }
 
   // ---------- Böden ----------
-  const paved = (cx, cz) =>
-    (cx >= 36 && cx <= 53 && cz >= 6 && cz <= 19) || (cx >= 4 && cx <= 17 && cz >= 4 && cz <= 17) ||
-    (cx >= 22 && cx <= 34 && cz >= 4 && cz <= 13) || (cx >= 24 && cx <= 35 && cz >= 24 && cz <= 31) || (cx >= 27 && cx <= 31 && cz >= 14 && cz <= 23) ||
-    (cx >= 22 && cx <= 37 && cz >= 54 && cz <= 61);
+  const paved = MAP.paved;
+  const flagged = MAP.flag || (() => false);
   const solidAt = (x, z) => { const ch = cellAt(x, z); return isWallCh(ch) || ch === 'w'; };
   for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
     const ch = cellAt(cx, cz);
     if (isWallCh(ch) || ch === 'w' || ch === 'p') continue;
-    const key = ch === 'g' ? 'grassF' : roofAt(cx, cz) || (cx >= 11 && cx <= 26 && cz >= 36 && cz <= 38) ? 'conF' : paved(cx, cz) ? 'cobF' : 'sandF';
+    const key = ch === 'g' ? 'grassF' : roofAt(cx, cz) || MAP.concrete(cx, cz) ? 'conF' : flagged(cx, cz) ? 'flagF' : paved(cx, cz) ? 'cobF' : 'sandF';
     const x0 = cx * CELL, z0 = cz * CELL;
     // Umgebungsverdeckung pro Ecke
     const ao = (vx, vz) => {
@@ -255,17 +254,17 @@ export function buildWorld(scene, quality) {
       if (roofAt(cx, cz)) a *= 0.6;
       return a;
     };
-    const sc = key === 'cobF' ? 1 / 3 : key === 'sandF' ? 1 / 5 : 1 / 3;
+    const sc = key === 'cobF' ? 1 / 3 : key === 'sandF' ? 1 / 5 : key === 'flagF' ? 1 / 2.5 : 1 / 3;
     G(key).quad([[x0, 0, z0 + CELL], [x0 + CELL, 0, z0 + CELL], [x0 + CELL, 0, z0], [x0, 0, z0]], [0, 1, 0],
       [[x0 * sc, (z0 + CELL) * sc], [(x0 + CELL) * sc, (z0 + CELL) * sc], [(x0 + CELL) * sc, z0 * sc], [x0 * sc, z0 * sc]],
       [ao(cx, cz + 1), ao(cx + 1, cz + 1), ao(cx + 1, cz), ao(cx, cz)]);
     // Bordsteine zwischen Pflaster und Sand
-    if (key === 'cobF') {
+    if (key === 'cobF' || key === 'flagF') {
       for (let d = 0; d < 4; d++) {
         const f = faceFrame(cx, cz, d);
         const [nx2, nz2] = f.nb;
         const nch = cellAt(nx2, nz2);
-        if (isWallCh(nch) || nch === 'w' || paved(nx2, nz2) || nch === 'p') continue;
+        if (isWallCh(nch) || nch === 'w' || paved(nx2, nz2) || flagged(nx2, nz2) || nch === 'p') continue;
         const cxm = x0 + 1 + f.n[0] * 0.95, czm = z0 + 1 + f.n[1] * 0.95;
         const geo = new THREE.BoxGeometry(f.n[0] ? 0.18 : 2, 0.07, f.n[0] ? 2 : 0.18);
         deco.add('stone', geo, mtx(cxm, 0.035, czm));
@@ -285,10 +284,10 @@ export function buildWorld(scene, quality) {
     const x0 = cx * CELL, z0 = cz * CELL;
     deco.add('concrete', new THREE.BoxGeometry(CELL, 0.4, CELL), mtx(x0 + 1, ROOF_H + 0.2, z0 + 1));
     // Holzbalken
-    const alongX = cx >= 12 && cz >= 36 && cz <= 38;
+    const alongX = MAP.beamAlongX(cx, cz);
     if ((alongX ? cx : cz) % 2 === 0) deco.add('wood', new THREE.BoxGeometry(alongX ? 0.2 : CELL, 0.25, alongX ? CELL : 0.2), mtx(x0 + 1, ROOF_H - 0.12, z0 + 1));
   }
-  const tunnelLamps = [[8.5, 36.5], [8.5, 49.5], [18.5, 37.5], [8.5, 45.5]];
+  const tunnelLamps = MAP.lamps;
   for (const [lx, lz] of tunnelLamps) {
     const x = lx * CELL, z = lz * CELL;
     deco.add('cable', new THREE.CylinderGeometry(0.01, 0.01, 0.5, 4), mtx(x, ROOF_H - 0.25, z));
@@ -298,7 +297,7 @@ export function buildWorld(scene, quality) {
   }
 
   // ---------- Türstürze über den Toren ----------
-  for (const [x, z] of [[104, 82], [60, 39]]) deco.add('stone', new RoundedBoxGeometry(4.4, 0.75, 0.7, 2, 0.04), mtx(x, 4.05, z));
+  for (const [x, z, len, ry] of MAP.lintels) deco.add('stone', new RoundedBoxGeometry(len, 0.75, 0.7, 2, 0.04), mtx(x, 4.05, z, ry));
 
   // ---------- Kisten, Fässer, Sandsäcke (instanziert) ----------
   buildProps(scene, T, mats, quality);
@@ -326,14 +325,7 @@ export function buildWorld(scene, quality) {
     scene.add(m);
   };
   // Wegweiser (Blickrichtung des Betrachters beachtet)
-  wallSign(TX.graffiti('A →', '#c23020'), 66, 2.2, 48.02, 0);
-  wallSign(TX.graffiti('← B', '#c23020'), 49, 2.2, 108.02, 0);
-  wallSign(TX.graffiti('A →', '#c23020'), 71, 2.2, 108.02, 0);
-  wallSign(TX.graffiti('A', '#c23020'), 71.98, 2.6, 19, -Math.PI / 2, 1.6, 1.6);
-  wallSign(TX.graffiti('B', '#c23020'), 36.02, 2.6, 12, Math.PI / 2, 1.6, 1.6);
-  wallSign(TX.graffiti('OASE', '#2a6a9a'), 21.98, 2.0, 66, -Math.PI / 2, 3, 1.5);
-  wallSign(TX.graffiti('ZONE 7', '#3a7a3a'), 95.98, 2.0, 90, -Math.PI / 2, 2.6, 1.3);
-  wallSign(TX.graffiti('SANDSTURM', '#d08a20'), 53.98, 2.4, 60, -Math.PI / 2, 3.6, 1.6);
+  for (const [txt, col, x, y, z, ry, w, h] of MAP.signs) wallSign(TX.graffiti(txt, col), x, y, z, ry, w, h);
 
   // ---------- Stadt am Horizont ----------
   buildSkyline(scene, mats);
@@ -398,8 +390,8 @@ function placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights) {
   } else if (r < 0.56) {
     // Regenrohr
     const p = c(0.25, h / 2, 0.08);
-    deco.add('iron', new THREE.CylinderGeometry(0.05, 0.05, h - 0.1, 8), mtx(p.x, h / 2, p.z));
-    for (let y = 1; y < h - 1; y += 2) { const q = c(0.25, y, 0.05); deco.add('iron', new THREE.BoxGeometry(0.14, 0.04, 0.08), mtx(q.x, y, q.z, q.ry)); }
+    deco.add('pipe', new THREE.CylinderGeometry(0.045, 0.045, h - 0.1, 10), mtx(p.x, h / 2, p.z));
+    for (let y = 1; y < h - 1; y += 2) { const q = c(0.25, y, 0.05); deco.add('pipe', new THREE.BoxGeometry(0.14, 0.04, 0.08), mtx(q.x, y, q.z, q.ry)); }
   } else if (r < 0.64 && h >= 5) {
     // Klimagerät
     const p = c(1, 3.0, 0.2);
@@ -493,7 +485,7 @@ function buildGroundDetail(scene, T, paved, quality) {
       const nx = dirs[d][0], nz = dirs[d][1];
       const wx = cx * CELL + CELL / 2 + nx * CELL / 2, wz = cz * CELL + CELL / 2 + nz * CELL / 2;
       const tx = -nz, tz = nx;
-      if (sandy && hsh(cx, cz, 40 + d) < 0.7) {
+      if (sandy && nb === '#' && hsh(cx, cz, 40 + d) < 0.7) { // keine Verwehungen vor Toren
         const along = (hsh(cx, cz, 50 + d) - 0.5) * 1.0;
         v.set(wx + tx * along - nx * 0.05, -0.02, wz + tz * along - nz * 0.05);
         q.setFromEuler(e.set(0, Math.atan2(tx, tz), 0));
@@ -643,7 +635,7 @@ function makePalm(deco, x, z, height, seed) {
   for (let i = 0; i < 5; i++) deco.add('wood', new THREE.SphereGeometry(0.09, 8, 6), mtx(top.x + Math.cos(i) * 0.2, top.y - 0.2, top.z + Math.sin(i) * 0.2));
 }
 function buildGardens(scene, deco, mats) {
-  const gardens = [[33, 40, 12, 9], [13, 41, 13, 11]];
+  const gardens = MAP.gardens;
   gardens.forEach(([gx, gz, gw, gh], gi) => {
     const cx = (gx + gw / 2) * CELL, cz = (gz + gh / 2) * CELL;
     // Brunnen
