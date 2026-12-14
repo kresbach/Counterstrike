@@ -136,8 +136,10 @@ export function buildWorld(scene, quality) {
   weather(mats.stoneV, 'wall', P(T.stone, 0.03)); weather(mats.stone, 'wall', P(T.stone, 0.03));
   weather(mats.doorV, 'wall', P(T.door, 0.01)); weather(mats.door, 'wall', P(T.door, 0.01));
   weather(mats.roofTop, 'wall', P(T.concrete, 0.008)); weather(mats.concrete, 'wall', P(T.concrete, 0.008));
-  weather(mats.sandF, 'ground', P(T.sand, 0.018)); weather(mats.cobF, 'ground', P(T.cobbles, 0.04));
+  weather(mats.sandF, 'ground', P(T.sand, TH.temple ? 0.006 : 0.018)); weather(mats.cobF, 'ground', P(T.cobbles, 0.04));
   weather(mats.conF, 'ground', P(T.concrete, 0.008)); weather(mats.grassF, 'ground', P(T.grass, 0.012));
+  // Dschungelboden: dunkle Erde im Mauerschatten sonst fast schwarz -> aufhellen
+  if (TH.temple) { mats.sandF.color.setScalar(1.3); mats.grassF.color.multiplyScalar(1.25); mats.sandF.normalScale.set(0.45, 0.45); mats.grassF.normalScale.set(0.45, 0.45); }
   weather(mats.flagV, 'ground', P(T.flag, 0.025)); weather(mats.flagF, 'ground', P(T.flag, 0.025));
   weather(mats.wood, 'generic', P(T.crate[1], 0.012));
   for (const k of ['burlap', 'bark', 'pot', 'tile']) weather(mats[k], 'generic');
@@ -324,7 +326,7 @@ export function buildWorld(scene, quality) {
   const outer = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshStandardMaterial({ map: T.sand.map, normalMap: T.sand.normalMap, roughness: 1, color: TH.outer || 0xe0d0b0 }));
   outer.material.map = T.sand.map.clone(); outer.material.map.repeat.set(400, 400); outer.material.map.needsUpdate = true;
   outer.material.normalMap = T.sand.normalMap.clone(); outer.material.normalMap.repeat.set(400, 400); outer.material.normalMap.needsUpdate = true;
-  outer.rotation.x = -Math.PI / 2; outer.position.set(60, -0.02, 64); outer.receiveShadow = true;
+  outer.rotation.x = -Math.PI / 2; outer.position.set(60, -0.25, 64); outer.receiveShadow = true; // deutlich unter dem Boden, sonst Tiefenkonflikt
   scene.add(outer);
 
   // ---------- Tunneldächer ----------
@@ -449,11 +451,11 @@ function placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights) {
       for (const dy of [-0.42, 0, 0.42]) { const q = c(1, y + dy, 0.06); deco.add('iron', new THREE.BoxGeometry(1.6, 0.05, 0.05), mtx(q.x, y + dy, q.z, q.ry)); }
       for (const s of [0.22, 0.6, 1, 1.4, 1.78]) { const q = c(s, y, 0.06); deco.add('iron', new THREE.BoxGeometry(0.05, 0.88, 0.05), mtx(q.x, y, q.z, q.ry)); }
     } else if (!roofed && r < 0.32) {
-      const p = c(1, 1.4, 0.04);
+      const p = c(1, 1.4, 0.09);
       deco.add('metalLight', new THREE.BoxGeometry(1.8, 2.8, 0.06), mtx(p.x, 1.4, p.z, p.ry));
-      for (let y = 0.15; y < 2.8; y += 0.14) { const q = c(1, y, 0.075); deco.add('pipe', new THREE.BoxGeometry(1.8, 0.03, 0.02), mtx(q.x, y, q.z, q.ry)); }
-      const b = c(1, 2.95, 0.15); deco.add('iron', new THREE.BoxGeometry(2.0, 0.3, 0.3), mtx(b.x, 2.95, b.z, b.ry));
-      for (const s of [0.05, 1.95]) { const q = c(s, 1.4, 0.06); deco.add('iron', new THREE.BoxGeometry(0.1, 2.8, 0.1), mtx(q.x, 1.4, q.z, q.ry)); }
+      for (let y = 0.15; y < 2.8; y += 0.14) { const q = c(1, y, 0.125); deco.add('pipe', new THREE.BoxGeometry(1.8, 0.03, 0.02), mtx(q.x, y, q.z, q.ry)); }
+      const b = c(1, 2.95, 0.18); deco.add('iron', new THREE.BoxGeometry(2.0, 0.3, 0.3), mtx(b.x, 2.95, b.z, b.ry));
+      for (const s of [0.05, 1.95]) { const q = c(s, 1.4, 0.1); deco.add('iron', new THREE.BoxGeometry(0.1, 2.8, 0.12), mtx(q.x, 1.4, q.z, q.ry)); }
     }
     if (r < 0.5 || r >= 0.7) return;
   }
@@ -462,12 +464,14 @@ function placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights) {
     if (h >= winY + 4.2 && r2 < 0.6) addWindow(deco, f, 1, winY + 3, hsh(cx, cz, 77));
   } else if (!roofed && r < 0.5) {
     // Tür im Erdgeschoss
-    const p = c(1, 1.15, 0.02);
+    // Tür steht vor dem 5 cm starken Steinsockel, sonst flimmert der Sockel durch das Türblatt
+    const p = c(1, 1.15, 0.09);
     deco.add('door', new THREE.BoxGeometry(1.15, 2.3, 0.06), mtx(p.x, 1.15, p.z, p.ry));
-    const fr = c(1, 1.2, 0.04);
+    const fr = c(1, 1.2, 0.1);
     deco.add('stone', new THREE.BoxGeometry(1.45, 0.18, 0.12), mtx(fr.x, 2.4, fr.z, fr.ry));
-    for (const s of [0.34, 1.66]) { const q = c(s, 1.2, 0.04); deco.add('stone', new THREE.BoxGeometry(0.15, 2.4, 0.1), mtx(q.x, 1.2, q.z, q.ry)); }
-    const k = c(1.4, 1.1, 0.07); deco.add('iron', new THREE.SphereGeometry(0.035, 8, 6), mtx(k.x, 1.1, k.z));
+    for (const s of [0.34, 1.66]) { const q = c(s, 1.2, 0.1); deco.add('stone', new THREE.BoxGeometry(0.15, 2.4, 0.12), mtx(q.x, 1.2, q.z, q.ry)); }
+    const th = c(1, 0.03, 0.12); deco.add('stone', new THREE.BoxGeometry(1.3, 0.06, 0.16), mtx(th.x, 0.03, th.z, th.ry));
+    const k = c(1.4, 1.1, 0.14); deco.add('iron', new THREE.SphereGeometry(0.035, 8, 6), mtx(k.x, 1.1, k.z));
     if (r2 < 0.5 && !TH.noAwning) {
       // Markise über der Tür
       const a = c(1, 3.0, 0.65);
@@ -567,17 +571,19 @@ function buildGroundDetail(scene, T, paved, quality) {
     const ch = cellAt(cx, cz);
     if (ch !== '.' || roofAt(cx, cz)) continue;
     const sandy = !paved(cx, cz);
+    let nearGate = false;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (cellAt(cx + dx, cz + dz) === 'D') nearGate = true;
     for (let d = 0; d < 4; d++) {
       const nb = cellAt(cx + dirs[d][0], cz + dirs[d][1]);
       if (!isWallCh(nb)) continue;
       const nx = dirs[d][0], nz = dirs[d][1];
       const wx = cx * CELL + CELL / 2 + nx * CELL / 2, wz = cz * CELL + CELL / 2 + nz * CELL / 2;
       const tx = -nz, tz = nx;
-      if (sandy && nb === '#' && hsh(cx, cz, 40 + d) < 0.7) { // keine Verwehungen vor Toren
-        const along = (hsh(cx, cz, 50 + d) - 0.5) * 1.0;
+      if (sandy && nb === '#' && !nearGate && hsh(cx, cz, 40 + d) < 0.7) { // keine Verwehungen vor/neben Toren
+        const along = (hsh(cx, cz, 50 + d) - 0.5) * 0.5;
         v.set(wx + tx * along - nx * 0.05, -0.02, wz + tz * along - nz * 0.05);
         q.setFromEuler(e.set(0, Math.atan2(tx, tz), 0));
-        s.set(0.35 + hsh(cx, cz, 60 + d) * 0.3, 0.12 + hsh(cx, cz, 70 + d) * 0.2, 0.9 + hsh(cx, cz, 80 + d) * 0.9);
+        s.set(0.35 + hsh(cx, cz, 60 + d) * 0.3, 0.12 + hsh(cx, cz, 70 + d) * 0.2, Math.min(0.9 + hsh(cx, cz, 80 + d) * 0.9, 0.95 - Math.abs(along)));
         drifts.push(m.compose(v, q, s).clone());
       }
       // Geröll an der Wand

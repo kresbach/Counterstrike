@@ -296,6 +296,12 @@ export class Entity {
     }
     if (inp.reload) { this.startReload(); inp.reload = false; }
     if (now < this.switchEnd) { this.fireLatch = inp.fire; this.altLatch = inp.alt; return; }
+    // Startzeit: kein Schießen, Stechen oder Werfen (Nachladen, Zoom, Schalldämpfer erlaubt)
+    if (this.game.phase === 'freeze') {
+      if (inp.alt && !this.altLatch && def.type !== 'knife' && def.type !== 'grenade') this.secondaryAction(now, def, gun);
+      this.fireLatch = inp.fire; this.altLatch = inp.alt;
+      return;
+    }
 
     // Sekundärfunktion
     if (inp.alt && !this.altLatch) this.secondaryAction(now, def, gun);
