@@ -121,7 +121,7 @@ export function createComposer(renderer, scene, camera, vmScene, vmCamera, quali
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   if (quality !== 'ultra') composer.addPass(new SMAAPass(size.x, size.y));
-  const grade = createGradePass();
+  const grade = createGradePass(quality === 'ultra' ? 0.35 : 0.5);
   grade.uniforms.res.value.set(size.x, size.y);
   composer.addPass(grade);
   return {

@@ -19,6 +19,7 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
 - Zwei eigene Karten, im Menü wählbar: **Oase** (Wüstenstadt mit Tunneln und Palmenhöfen) und **Altstadt** (mediterrane Hafenstadt: Marktplatz in der Mitte, Kirchhof B über einen überdachten Kellergang, Hafenmarkt A über die lange Hafengasse und die Arkaden)
 - Startzeit zum Waffenkauf im Menü einstellbar (3–20 s, Standard 10 s)
 - Bots in drei Stufen – Einfach, Mittel, Schwer – oder „Gemischt“ (jeder Bot mit eigener Stufe, sichtbar in der Punkteliste). Die Stufen unterscheiden sich in Reaktionszeit, Treffsicherheit, Kopfschüssen, Rückstoßkontrolle, Sichtfeld, Gehör, Ausweichen, Granateneinsatz und Kaufverhalten. Außerdem: Routenplanung (A*), Teamtaktik (Plätze halten, Rotieren, Bombe holen), Gehör, Granaten
+- Natürliche Bot-Bewegung: weich geschnittene Kurven, Abbremsen vor Ecken, ruhige Kopfbewegungen mit Blick in Laufrichtung und gelegentlichem Ecken-Checken, leises Gehen zur Halteposition, Gegenlenken beim Schießen; Animation mit verzögert folgendem Unterkörper, Trippelschritten beim Drehen, Körperneigung und Atmen
 - Radar, Killfeed, Punkteliste (Tab), Zuschauermodus nach dem Tod, Seitenwechsel nach 15 Runden, Sieg mit 16 Runden
 - Alle Grafiken und Sounds werden prozedural erzeugt (keine externen Assets)
 - PBR-Grafik: prozedurale Texturen mit Normal-Maps, Himmel mit Wolken, Umgebungsreflexionen, weiche Schatten, Bloom, SMAA, auf „Ultra“ zusätzlich Umgebungsverdeckung (GTAO) und MSAA
@@ -28,7 +29,7 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
 - Parallax Occlusion Mapping: Pflaster, Steine, Putz, Holz und Sand mit echter Tiefenwirkung; tiefe Fensterlaibungen
 - Sonnenstrahlen (God Rays) mit Linsenreflexen, exponentieller Dunst für Luftperspektive, tiefer stehende Sonne für längere Schatten
 - Gut sichtbare Leuchtspuren
-- Grafikstufen: Schnell / Schön / Ultra, dazu dynamische Auflösung bei niedriger Bildrate
+- Grafikstufen: Schnell / Schön / Ultra, dazu dynamische Auflösung bei niedriger Bildrate (nicht auf Ultra), kontrastadaptives Nachschärfen
 - Ruckelfrei: Shader werden vorab übersetzt, Lichter nie umgeschaltet (keine Neukompilierung), Ego-Waffen zwischengespeichert, Schutz gegen ungültige Pixel (keine schwarzen Balken)
 
 ## Steuerung

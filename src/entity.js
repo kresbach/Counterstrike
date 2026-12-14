@@ -125,8 +125,9 @@ export class Entity {
     const wl = Math.hypot(wx, wz);
     let wishspeed = 0;
     if (wl > 0.001 && !busy) {
+      // Eingabestärke zählt (Bots: weiches Abbremsen in Kurven, sanfte Seitschritte)
+      wishspeed = this.speedMax() * Math.min(1, wl);
       wx /= wl; wz /= wl;
-      wishspeed = this.speedMax();
       if (this.crouchAmt > 0.5) wishspeed *= CROUCH_MUL;
       else if (inp.walk) wishspeed *= WALK_MUL;
     }

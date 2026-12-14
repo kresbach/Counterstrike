@@ -146,23 +146,32 @@ export function weather(mat, kind = 'generic', pom = null) {
 }
 
 // Farbkorrektur im Ausgaberaum (nach Tone-Mapping)
-export function createGradePass() {
+export function createGradePass(sharp = 0.45) {
   const pass = new ShaderPass({
-    uniforms: { tDiffuse: { value: null }, time: { value: 0 }, res: { value: new THREE.Vector2(1280, 720) } },
+    uniforms: { tDiffuse: { value: null }, time: { value: 0 }, res: { value: new THREE.Vector2(1280, 720) }, sharp: { value: sharp } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `
-      uniform sampler2D tDiffuse; uniform float time; uniform vec2 res; varying vec2 vUv;
+      uniform sampler2D tDiffuse; uniform float time, sharp; uniform vec2 res; varying vec2 vUv;
       float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
       void main(){
         vec3 c = texture2D(tDiffuse, vUv).rgb;
+        // Kontrastadaptives Nachschärfen (gegen weiches, verwaschenes Bild)
+        vec2 px = 1.0 / res;
+        vec3 a = texture2D(tDiffuse, vUv + vec2(0.0, -px.y)).rgb, b = texture2D(tDiffuse, vUv + vec2(-px.x, 0.0)).rgb;
+        vec3 d2 = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb, e = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb;
+        vec3 mn = min(min(min(a, b), min(d2, e)), c), mx = max(max(max(a, b), max(d2, e)), c);
+        vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0);
+        vec3 w = -sqrt(amp) * sharp * 0.2;
+        c = clamp((c + (a + b + d2 + e) * w) / (1.0 + 4.0 * w), 0.0, 1.0);
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        // leicht entsättigt, warme Lichter, kühle Schatten
-        c = mix(vec3(l), c, 0.92);
+        // Dunstschleier entfernen: Schwarzpunkt leicht absenken, Sättigung leicht anheben
+        c = max(c - 0.018, 0.0) * 1.03;
+        c = mix(vec3(l), c, 1.06);
         c += vec3(0.025, 0.012, -0.02) * smoothstep(0.45, 1.0, l);
         c += vec3(-0.012, 0.0, 0.018) * (1.0 - smoothstep(0.0, 0.35, l));
         // sanfte S-Kurve
         c = clamp(c, 0.0, 1.0);
-        c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);
+        c = mix(c, c * c * (3.0 - 2.0 * c), 0.34);
         // Vignette
         vec2 d = vUv - 0.5; d.x *= res.x / res.y;
         c *= 1.0 - smoothstep(0.35, 1.15, length(d)) * 0.42;
@@ -235,7 +244,7 @@ export class SunPass extends Pass {
             float onScreen = smoothstep(-0.15, 0.1, min(min(sunPos.x, sunPos.y), min(1.0 - sunPos.x, 1.0 - sunPos.y)));
             vis *= onScreen;
             vec3 rays = vec3(1.0, 0.84, 0.6) * texture2D(tRays, vUv).r;
-            c += rays * strength * 0.9;
+            c += rays * strength * 0.6;
             // Sonnenhof und anamorpher Streifen
             vec2 d = (vUv - sunPos) * vec2(aspect, 1.0);
             float ds = length(d);

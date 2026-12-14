@@ -41,7 +41,7 @@ export class Game {
     setRealismQuality(Q);
     this.scene = new THREE.Scene();
     // exponentieller Dunst: entfernte Gebäude verblassen natürlich (Luftperspektive)
-    this.scene.fog = new THREE.FogExp2(0xd6cab4, 0.0046);
+    this.scene.fog = new THREE.FogExp2(0xd6cab4, 0.0026);
     this.camera = new THREE.PerspectiveCamera(74, 1, 0.05, 1500);
     this.baseFov = 74;
     this.sky = createSky();
@@ -85,12 +85,13 @@ export class Game {
   // Dynamische Auflösung: bei niedriger Bildrate Renderauflösung senken, bei Reserve wieder anheben
   adaptResolution(dt) {
     const a = this.adapt || (this.adapt = { acc: 0, n: 0, t: 0, scale: 1 });
-    if (dt <= 0 || dt >= 0.2) return;
+    // Auf „Ultra“ immer volle Auflösung (sonst wirkt das Bild verwaschen)
+    if (this.quality === 'ultra' || dt <= 0 || dt >= 0.2) return;
     a.acc += dt; a.n++; a.t += dt;
     if (a.t < 1.5) return;
     const avg = a.acc / a.n; a.acc = 0; a.n = 0; a.t = 0;
     let s = a.scale;
-    if (avg > 1 / 50) s = Math.max(0.5, s - (avg > 1 / 35 ? 0.15 : 0.08));
+    if (avg > 1 / 42) s = Math.max(0.75, s - 0.08);
     else if (avg < 1 / 75) s = Math.min(1, s + 0.05);
     if (Math.abs(s - a.scale) > 0.01) { a.scale = s; this.renderer.setPixelRatio(this.basePR * s); this.resize(); }
   }

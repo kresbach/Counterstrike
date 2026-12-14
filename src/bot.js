@@ -1,7 +1,7 @@
 // Bot-KI: Wahrnehmung, Zielen, Kampf, Ziele (Bombe legen/entschärfen), Wegfindung.
 import * as THREE from 'three';
 import { DIFFICULTY, CELL } from './config.js';
-import { findPath, SITES, siteAt, T_HOLDS, CT_HOLDS, lineOfSight } from './map.js';
+import { findPath, SITES, siteAt, T_HOLDS, CT_HOLDS, lineOfSight, walkLineClear } from './map.js';
 
 const tmp = new THREE.Vector3();
 const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
@@ -26,6 +26,8 @@ export class BotBrain {
     this.throwPlan = null; this.startDelay = 0; this.role = null; this.site = null;
     this.glanceAt = 0; this.glanceYaw = 0;
     this.moveDir = null;
+    this.mv = null; this.sv = 0; this.speedK = 1; this.dt = 1 / 60;
+    this.walkGlanceAt = 0; this.walkGlance = 0; this.walkGlanceUntil = 0;
   }
 
   // Vom Spiel zu Rundenbeginn gesetzt
@@ -50,6 +52,7 @@ export class BotBrain {
     const e = this.e, g = this.g, now = g.now;
     const inp = e.input;
     if (!e.alive) return;
+    this.dt = dt;
     inp.fire = false; inp.alt = false; inp.use = false; inp.jump = false; inp.walk = false;
     if (now >= this.thinkAt) { this.think(); this.thinkAt = now + rand(0.08, 0.16); }
 
@@ -105,8 +108,17 @@ export class BotBrain {
         if (dist > 25 && now < this.crouchUntil) inp.crouch = true;
         else if (dist > 25 && Math.random() < 0.01) this.crouchUntil = now + rand(1, 3);
       } else {
-        if (now > this.strafeUntil) { this.strafeDir = Math.random() < 0.5 ? -1 : 1; this.strafeUntil = now + rand(0.3, 0.8); }
-        inp.s = this.sk.strafe ? this.strafeDir : 0;
+        if (now > this.strafeUntil) {
+          // menschlicher: mal stehen bleiben, mal längere Seitschritte
+          const r = Math.random();
+          this.strafeDir = r < 0.2 ? 0 : (Math.random() < 0.5 ? -1 : 1);
+          this.strafeUntil = now + rand(0.45, 1.2);
+        }
+        const want = this.sk.strafe ? this.strafeDir : 0;
+        this.sv += (want - this.sv) * Math.min(1, dt * 5);
+        inp.s = this.sv;
+        // Gegenlenken: beim Feuern auf Distanz kurz stillstehen (präziser, wie echte Spieler)
+        if (inp.fire && dist > 8 && this.sk !== DIFFICULTY.leicht && def.type !== 'shotgun') inp.s *= 0.15;
         if (this.sk === DIFFICULTY.leicht) inp.f = 0.5;
         inp.crouch = false;
       }
@@ -129,7 +141,7 @@ export class BotBrain {
     if (blind) { inp.f = Math.sin(now * 3) > 0 ? -0.5 : 0.3; inp.s = Math.sin(now * 2) > 0 ? 1 : -1; inp.fire = this.target && Math.random() < 0.1; }
 
     // --------- Zielen ---------
-    if (aimPoint) this.turnTo(aimPoint, dt);
+    if (aimPoint) this.turnTo(aimPoint, dt, !!(this.target && this.targetVisible));
     if (moving) this.avoidTeammates();
   }
 
@@ -141,7 +153,7 @@ export class BotBrain {
     const dy1 = wrap(wantYaw - (e.yaw + e.punchY)), dp1 = wantPitch - (e.pitch + e.punchP);
     return Math.hypot(dy1, dp1);
   }
-  turnTo(p, dt) {
+  turnTo(p, dt, combat = true) {
     const e = this.e;
     const eye = e.eye(tmp);
     const dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
@@ -149,8 +161,9 @@ export class BotBrain {
     // Rückstoßkompensation
     wantYaw -= e.punchY * this.sk.comp; wantPitch -= e.punchP * this.sk.comp;
     const dyaw = wrap(wantYaw - e.yaw), dp = wantPitch - e.pitch;
-    const k = Math.min(1, dt * this.sk.turn);
-    const maxStep = dt * 14;
+    // im Kampf schnell, sonst ruhige, weich auslaufende Kopfbewegungen
+    const k = Math.min(1, dt * (combat ? this.sk.turn : 4.5));
+    const maxStep = dt * (combat ? 14 : 4.2);
     e.yaw = wrap(e.yaw + Math.max(-maxStep, Math.min(maxStep, dyaw * k)));
     e.pitch = Math.max(-1.45, Math.min(1.45, e.pitch + Math.max(-maxStep, Math.min(maxStep, dp * k))));
   }
@@ -166,11 +179,15 @@ export class BotBrain {
       dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.glanceYaw * 0.6);
       return eye.add(dir).setY(1.5 + e.pos.y * 0.5);
     }
-    if (this.path && this.pathIdx < this.path.length) {
-      const n = this.path[Math.min(this.pathIdx + 1, this.path.length - 1)];
-      const n0 = this.path[this.pathIdx];
-      const p = Math.hypot(n0.x - e.pos.x, n0.z - e.pos.z) < 3 ? n : n0;
-      return new THREE.Vector3(p.x, e.pos.y + 1.55, p.z);
+    if (this.mv && this.wantsMove) {
+      // in Laufrichtung schauen, ab und zu kurz zur Seite (Ecken checken)
+      if (now > this.walkGlanceAt) {
+        this.walkGlance = rand(-0.9, 0.9); this.walkGlanceUntil = now + rand(0.5, 1.1); this.walkGlanceAt = now + rand(2.5, 5);
+      }
+      const gl = now < this.walkGlanceUntil ? this.walkGlance : 0;
+      const c = Math.cos(gl), s = Math.sin(gl);
+      const dx = this.mv.x * c - this.mv.z * s, dz = this.mv.x * s + this.mv.z * c;
+      return new THREE.Vector3(e.pos.x + dx * 8, e.pos.y + 1.5, e.pos.z + dz * 8);
     }
     return null;
   }
@@ -305,6 +322,8 @@ export class BotBrain {
     if (d < stopDist) { inp.f = 0; inp.s = 0; return; }
     this.wantsMove = true;
     this.navigate(goal);
+    // die letzten Meter zur Position leise gehen
+    if (this.hold && goal === this.hold.pos && d < 5) inp.walk = true;
   }
 
   pickHold(list, site) {
@@ -327,7 +346,22 @@ export class BotBrain {
     let n = this.path[this.pathIdx];
     while (n && Math.hypot(n.x - e.pos.x, n.z - e.pos.z) < 0.7 && this.pathIdx < this.path.length - 1) n = this.path[++this.pathIdx];
     if (!n) return;
-    this.moveToward(n);
+    // Kurven weich schneiden: Punkt ~2,5 m voraus auf dem Pfad anpeilen, wenn frei begehbar
+    let target = n;
+    const dn = Math.hypot(n.x - e.pos.x, n.z - e.pos.z);
+    const nx = this.path[this.pathIdx + 1];
+    this.speedK = 1;
+    if (nx && dn < 2.5) {
+      const ax = n.x - e.pos.x, az = n.z - e.pos.z, bx = nx.x - n.x, bz = nx.z - n.z;
+      const lb = Math.hypot(bx, bz) || 1;
+      const rem = 2.5 - dn;
+      const la = { x: n.x + (bx / lb) * Math.min(rem, lb), z: n.z + (bz / lb) * Math.min(rem, lb) };
+      if (walkLineClear(e.pos, la)) target = la;
+      // scharfe Ecke: etwas langsamer werden
+      const cosA = (ax * bx + az * bz) / ((Math.hypot(ax, az) || 1) * lb);
+      if (cosA < 0.3) this.speedK = 0.7;
+    }
+    this.moveToward(target);
   }
 
   moveToward(p) {
@@ -336,10 +370,18 @@ export class BotBrain {
     const l = Math.hypot(dx, dz) || 1;
     dx /= l; dz /= l;
     if (this.g.now < this.unstickUntil) { const t = dx; dx = dx * 0.3 - dz * this.strafeDir; dz = dz * 0.3 + t * this.strafeDir; }
+    // Richtung weich nachführen (kein abruptes Abknicken)
+    if (!this.mv) this.mv = { x: dx, z: dz };
+    const k = Math.min(1, this.dt * 7);
+    this.mv.x += (dx - this.mv.x) * k; this.mv.z += (dz - this.mv.z) * k;
+    const ml = Math.hypot(this.mv.x, this.mv.z) || 1;
+    dx = this.mv.x / ml; dz = this.mv.z / ml;
     this.moveDir = { x: dx, z: dz };
+    const sk = this.speedK;
+    this.speedK = 1;
     const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw);
     const rx = Math.cos(e.yaw), rz = -Math.sin(e.yaw);
-    inp.f = dx * fx + dz * fz; inp.s = dx * rx + dz * rz;
+    inp.f = (dx * fx + dz * fz) * sk; inp.s = (dx * rx + dz * rz) * sk;
   }
 
   avoidTeammates() {

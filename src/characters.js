@@ -393,8 +393,29 @@ export function createCharacter(team, seed = 0) {
     },
     update(ent, dt, now) {
       root.position.copy(ent.pos);
-      root.rotation.y = ent.yaw;
-      if (!ent.alive) { this.updateDeath(ent, dt); return; }
+      if (!ent.alive) { root.rotation.y = this.bodyYaw ?? ent.yaw; this.updateDeath(ent, dt); return; }
+      // Unterkörper folgt der Blickrichtung verzögert (Oberkörper dreht zuerst)
+      if (this.bodyYaw === undefined) this.bodyYaw = ent.yaw;
+      const spd = Math.hypot(ent.vel.x, ent.vel.z);
+      const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+      let dYaw = wrapA(ent.yaw - this.bodyYaw);
+      if (spd > 0.6) this.turning = true;
+      else if (Math.abs(dYaw) > 0.75) this.turning = true;
+      else if (Math.abs(dYaw) < 0.08) this.turning = false;
+      if (this.turning) {
+        const rate = spd > 0.6 ? 9 : 5.5;
+        this.bodyYaw = wrapA(this.bodyYaw + dYaw * Math.min(1, dt * rate));
+        if (spd <= 0.6 && ent.onGround) this.phase += dt * Math.min(9, Math.abs(dYaw) * 14); // Trippelschritte beim Drehen
+      }
+      dYaw = wrapA(ent.yaw - this.bodyYaw);
+      root.rotation.y = this.bodyYaw;
+      // Beschleunigung für Gewichtsverlagerung
+      if (!this.pv) this.pv = { x: ent.vel.x, z: ent.vel.z, ax: 0, az: 0 };
+      const ia = dt > 0 ? 1 / dt : 0;
+      const ax = (ent.vel.x - this.pv.x) * ia, az = (ent.vel.z - this.pv.z) * ia;
+      this.pv.x = ent.vel.x; this.pv.z = ent.vel.z;
+      const sm = Math.min(1, dt * 6);
+      this.pv.ax += (ax - this.pv.ax) * sm; this.pv.az += (az - this.pv.az) * sm;
       this.deathT = 0;
       body.rotation.set(0, 0, 0); body.position.set(0, 0, 0);
       gunHolder.visible = true;
@@ -402,7 +423,7 @@ export function createCharacter(team, seed = 0) {
       // Bewegung relativ zur Blickrichtung
       const sp = Math.hypot(ent.vel.x, ent.vel.z);
       const f = Math.min(1, sp / 5.5);
-      const cy = Math.cos(ent.yaw), sy = Math.sin(ent.yaw);
+      const cy = Math.cos(this.bodyYaw), sy = Math.sin(this.bodyYaw);
       // Welt → lokal (Figur schaut nach -Z)
       const lx = ent.vel.x * cy - ent.vel.z * sy, lz = ent.vel.x * sy + ent.vel.z * cy;
       const ml = Math.hypot(lx, lz) || 1;
@@ -431,8 +452,15 @@ export function createCharacter(team, seed = 0) {
       const p = ent.pitch;
       this.flinch = Math.max(0, this.flinch - dt * 5);
       this.kick = Math.max(0, this.kick - dt * 12);
-      spine.rotation.set(c * 0.22 + p * 0.22 + this.flinch * 0.15, twist * 0.4, 0);
-      chest.rotation.set(p * 0.1, twist * 0.6, 0);
+      // Haltung: beim Rennen nach vorn, beim Seitschritt zur Seite lehnen, Gewicht bei Tempowechsel verlagern
+      const fwd = Math.max(0, -mdz) * f, lat = mdx * f;
+      const alx = this.pv.ax * cy - this.pv.az * sy, alz = this.pv.ax * sy + this.pv.az * cy;
+      const accF = Math.max(-0.07, Math.min(0.07, -alz * 0.006)), accS = Math.max(-0.06, Math.min(0.06, alx * 0.005));
+      body.rotation.set(fwd * 0.05 + accF, 0, -lat * 0.07 - accS);
+      const breath = Math.sin(now * 1.7) * 0.012 * (1 - f);
+      const sway = Math.sin(this.phase) * 0.045 * f;
+      spine.rotation.set(c * 0.22 + p * 0.22 + this.flinch * 0.15 + fwd * 0.08 + breath, twist * 0.4 + dYaw * 0.5, sway * 0.5);
+      chest.rotation.set(p * 0.1 + breath * 0.6, twist * 0.6 + dYaw * 0.5, -sway);
       head.rotation.set(-c * 0.12 + p * 0.35, -twist, 0);
       aim.rotation.order = 'YXZ';
       aim.rotation.set(p * 0.68 - c * 0.22 - this.flinch * 0.15 + this.kick * 0.06, -twist, 0);
