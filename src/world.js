@@ -78,7 +78,7 @@ function faceFrame(cx, cz, d) {
 
 export function buildWorld(scene, quality) {
   const T = {
-    plaster: [0, 1, 2, 3].map((v) => TX.plaster(v + (MAP.theme === 'mediterran' ? 4 : 0))), stone: TX.stone(), sand: TX.sand(), cobbles: TX.cobbles(),
+    plaster: [0, 1, 2, 3].map((v) => TX.plaster(v + ({ mediterran: 4, toskana: 8 }[MAP.theme] || 0))), stone: TX.stone(), sand: TX.sand(), cobbles: TX.cobbles(),
     flag: TX.flagstones(), concrete: TX.concrete(), crate: [0, 1, 2].map((v) => TX.crateWood(v)), door: TX.doorWood(),
     burlap: TX.burlap(), bark: TX.bark(), grass: TX.grassDry(),
   };
@@ -107,7 +107,10 @@ export function buildWorld(scene, quality) {
     awnB: std(TX.awning('#2c5e8a', '#e9dfca'), { side: THREE.DoubleSide, roughness: 0.95 }),
     awnG: std(TX.awning('#4c6a34', '#e0d6b6'), { side: THREE.DoubleSide, roughness: 0.95 }),
     burlap: std(T.burlap, { roughness: 1 }),
-    roofTop: std(T.concrete, { vertexColors: true, color: 0xd9c9a8 }),
+    roofTop: std(T.concrete, { vertexColors: true, color: MAP.theme === 'toskana' ? 0xb8714e : 0xd9c9a8 }),
+    tile: new THREE.MeshStandardMaterial({ color: 0xa9563a, roughness: 0.78 }),
+    cypress: new THREE.MeshStandardMaterial({ color: 0x2c3c22, roughness: 0.95 }),
+    vine: new THREE.MeshStandardMaterial({ color: 0x55682e, roughness: 0.9 }),
   };
   [0, 1, 2, 3].forEach((v) => { mats['plasterS' + v] = std(T.plaster[v]); });
   for (const k of ['plaster0', 'plaster1', 'plaster2', 'plaster3']) mats[k].normalScale.set(1.2, 1.2);
@@ -122,7 +125,7 @@ export function buildWorld(scene, quality) {
   weather(mats.conF, 'ground', P(T.concrete, 0.008)); weather(mats.grassF, 'ground', P(T.grass, 0.012));
   weather(mats.flagV, 'ground', P(T.flag, 0.025)); weather(mats.flagF, 'ground', P(T.flag, 0.025));
   weather(mats.wood, 'generic', P(T.crate[1], 0.012));
-  for (const k of ['burlap', 'bark', 'pot']) weather(mats[k], 'generic');
+  for (const k of ['burlap', 'bark', 'pot', 'tile']) weather(mats[k], 'generic');
 
   const gb = {};
   const G = (k) => (gb[k] || (gb[k] = new GB()));
@@ -228,6 +231,15 @@ export function buildWorld(scene, quality) {
       sideQuad('stoneV', f, 0, CELL, corn, h, 0.12, 0.9, 1, 'stone');
       ledge('stoneV', f, corn, 0, 0.12, false, 0.55);
       ledge('stoneV', f, h, 0, 0.12, true, 0.95);
+      // Toskana: Traufe aus Mönch-und-Nonne-Ziegeln
+      if (MAP.theme === 'toskana' && groundFace && !roofed) {
+        const q0 = faceAt(f, 1, h, 0.28);
+        deco.add('tile', new THREE.BoxGeometry(CELL, 0.04, 0.62), mtx(q0.x, h + 0.02, q0.z, q0.ry, 0.28));
+        for (let i = 0; i < 5; i++) {
+          const q = faceAt(f, 0.2 + i * 0.4, h, 0.28);
+          deco.add('tile', TILE_GEO, mtx(q.x, h + 0.05, q.z, q.ry, 0.28));
+        }
+      }
       if (groundFace) placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights);
     }
     // Dachfläche
@@ -634,6 +646,39 @@ function makePalm(deco, x, z, height, seed) {
   }
   for (let i = 0; i < 5; i++) deco.add('wood', new THREE.SphereGeometry(0.09, 8, 6), mtx(top.x + Math.cos(i) * 0.2, top.y - 0.2, top.z + Math.sin(i) * 0.2));
 }
+// Halbrunder Dachziegel (Achse entlang der Traufrichtung)
+const TILE_GEO = new THREE.CylinderGeometry(0.085, 0.085, 0.68, 8, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2);
+// unregelmäßiges Laubbüschel
+const leafCache = [];
+function leafClump(seed) {
+  const k = Math.abs(Math.floor(seed)) % 6;
+  if (!leafCache[k]) {
+    let g = mergeVertices(new THREE.IcosahedronGeometry(0.32, 1).deleteAttribute('normal').deleteAttribute('uv'));
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const s = 0.65 + 0.6 * TX.fbm(x * 3 + k, y * 3 + z * 2, 3, 2, 960 + k);
+      p.setXYZ(i, x * s * 1.25, y * s * 0.9, z * s * 0.85);
+    }
+    g.computeVertexNormals();
+    leafCache[k] = g.toNonIndexed();
+  }
+  return leafCache[k].clone();
+}
+function makeCypress(deco, x, z, h) {
+  deco.add('bark', new THREE.CylinderGeometry(0.08, 0.12, 1.2, 6), mtx(x, 0.6, z));
+  // schlanke Flammenform mit unruhiger Oberfläche
+  let g = mergeVertices(new THREE.SphereGeometry(1, 14, 16).deleteAttribute('normal').deleteAttribute('uv'));
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const X = p.getX(i), Y = p.getY(i), Z = p.getZ(i);
+    const taper = Y > 0 ? 1 - Y * 0.55 : 1 - Y * Y * 0.15;
+    const n = 0.8 + 0.4 * TX.fbm(X * 2 + x, Y * 5 + Z * 2, 3, 2, 970);
+    p.setXYZ(i, X * taper * n * (0.5 + h * 0.03), Y * h * 0.5, Z * taper * n * (0.5 + h * 0.03));
+  }
+  g.computeVertexNormals();
+  deco.add('cypress', g.toNonIndexed(), mtx(x, 0.8 + h * 0.5, z));
+}
 function buildGardens(scene, deco, mats) {
   const gardens = MAP.gardens;
   gardens.forEach(([gx, gz, gw, gh], gi) => {
@@ -645,7 +690,24 @@ function buildGardens(scene, deco, mats) {
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + gi;
       const px = cx + Math.cos(a) * gw * 0.75, pz = cz + Math.sin(a) * gh * 0.65;
-      makePalm(deco, px, pz, 7.5 + hsh(gi, i) * 3.5, gi * 10 + i);
+      if (MAP.theme === 'toskana') makeCypress(deco, px, pz, 6 + hsh(gi, i) * 3);
+      else makePalm(deco, px, pz, 7.5 + hsh(gi, i) * 3.5, gi * 10 + i);
+    }
+    if (MAP.theme === 'toskana') {
+      // Weinreben in Reihen mit Holzpfählen
+      for (let r = 0; r < Math.floor(gh * CELL / 2.2) - 1; r++) {
+        const z = gz * CELL + 2 + r * 2.2;
+        if (Math.abs(z - cz) < 1.6) continue;
+        const x0 = gx * CELL + 1.2, x1 = (gx + gw) * CELL - 1.2, len = x1 - x0;
+        // Spanndraht + Pfähle, daran unregelmäßige Laubbüschel
+        deco.add('iron', new THREE.CylinderGeometry(0.006, 0.006, len, 3).rotateZ(Math.PI / 2), mtx((x0 + x1) / 2, 1.15, z));
+        for (let px = x0; px <= x1 + 0.01; px += 2.4) deco.add('wood', new THREE.BoxGeometry(0.07, 1.3, 0.07), mtx(px, 0.65, z));
+        for (let px = x0 + 0.3; px < x1 - 0.2; px += 0.55 + hsh(r, px, 3) * 0.35) {
+          if (hsh(r, px, 4) < 0.12) continue; // Lücken
+          deco.add('vine', leafClump(r * 31 + px), mtx(px, 0.85 + hsh(r, px, 5) * 0.25, z + (hsh(r, px, 6) - 0.5) * 0.12, hsh(r, px, 7) * 6));
+        }
+      }
+      return;
     }
     for (let i = 0; i < 14; i++) {
       const px = gx * CELL + 1 + hsh(gi, i, 1) * (gw * CELL - 2), pz = gz * CELL + 1 + hsh(gi, i, 2) * (gh * CELL - 2);
@@ -730,9 +792,11 @@ function buildSkyline(scene, mats) {
     const a = rnd(i + 9000) * Math.PI * 2, d = 70 + rnd(i + 9100) * 60;
     const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
     if (x > -4 && x < W * CELL + 4 && z > -4 && z < H * CELL + 4) continue;
-    makePalm(far, x, z, 9 + rnd(i) * 5, 500 + i);
+    if (MAP.theme === 'toskana') makeCypress(far, x, z, 8 + rnd(i) * 5);
+    else makePalm(far, x, z, 9 + rnd(i) * 5, 500 + i);
   }
-  const duneMat = new THREE.MeshStandardMaterial({ color: 0xd2b07c, roughness: 1 });
+  // Toskana: sanfte olivgrüne Hügel statt Dünen
+  const duneMat = new THREE.MeshStandardMaterial({ color: MAP.theme === 'toskana' ? 0x7d8048 : 0xd2b07c, roughness: 1 });
   for (let i = 0; i < 30; i++) {
     const a = (i / 30) * Math.PI * 2, d = 260 + rnd(i + 7000) * 120;
     const g = new THREE.SphereGeometry(60 + rnd(i + 7100) * 50, 16, 8);

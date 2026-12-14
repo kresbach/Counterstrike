@@ -127,7 +127,9 @@ export const plaster = (variant = 0) => cached('plaster' + variant, () => {
   const S = 1024, im = new Img(S);
   // 0–3: Wüstenputz, 4–7: mediterran (gekalkt, Pastell, Terrakotta)
   const tints = [[0.86, 0.73, 0.55], [0.84, 0.76, 0.62], [0.80, 0.66, 0.50], [0.88, 0.80, 0.68],
-    [0.92, 0.90, 0.85], [0.91, 0.84, 0.70], [0.86, 0.66, 0.52], [0.93, 0.83, 0.71]];
+    [0.92, 0.90, 0.85], [0.91, 0.84, 0.70], [0.86, 0.66, 0.52], [0.93, 0.83, 0.71],
+    // 8–11: toskanisch (Ocker, gebranntes Orange, Creme, Siena)
+    [0.90, 0.74, 0.46], [0.86, 0.58, 0.38], [0.92, 0.84, 0.64], [0.83, 0.60, 0.48]];
   const base = tints[variant % tints.length];
   const sd = 10 + variant * 100;
   im.each((x, y, u, v, i) => {

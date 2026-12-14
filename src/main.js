@@ -5,7 +5,7 @@ import { preload } from './textures.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
-const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10, map: 'oase' };
+const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10, map: 'oase', full: 0 };
 try { Object.assign(opts, JSON.parse(localStorage.getItem('sandsturm-opts') || '{}')); } catch { /* egal */ }
 
 function bindSeg(id, key, num = false) {
@@ -19,7 +19,7 @@ function bindSeg(id, key, num = false) {
     });
   });
 }
-bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optMap', 'map');
+bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optMap', 'map'); bindSeg('optFull', 'full', true);
 $('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
 $('optSens').addEventListener('input', (e) => { opts.sens = +e.target.value; $('sensv').textContent = opts.sens.toFixed(2); });
 $('optVol').value = opts.volume;
@@ -71,9 +71,21 @@ async function startGame() {
   game.hud.show(true);
   requestLock();
 }
-$('startBtn').addEventListener('click', startGame);
-$('againBtn').addEventListener('click', startGame);
-$('resumeBtn').addEventListener('click', () => { requestLock(); });
+// Vollbild muss direkt im Klick angefordert werden (Browser-Vorgabe)
+function enterFullscreen() {
+  if (!opts.full || document.fullscreenElement) return;
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!req) return;
+  try {
+    const p = req.call(el, { navigationUI: 'hide' });
+    if (p && p.catch) p.catch(() => { /* z. B. in eingebetteten Ansichten gesperrt */ });
+  } catch { /* nicht verfügbar */ }
+}
+$('startBtn').addEventListener('click', () => { enterFullscreen(); startGame(); });
+document.addEventListener('fullscreenchange', () => { if (game) game.resize(); });
+$('againBtn').addEventListener('click', () => { enterFullscreen(); startGame(); });
+$('resumeBtn').addEventListener('click', () => { enterFullscreen(); requestLock(); });
 $('quitBtn').addEventListener('click', () => {
   if (game) { game.dispose(); game.hud.show(false); game = null; }
   $('pause').classList.add('hidden'); $('menu').classList.remove('hidden');

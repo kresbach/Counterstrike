@@ -78,10 +78,10 @@
   #board h3 { margin: 6px 0; }
   /* Menüs */
   .screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(60, 40, 15, 0.75), rgba(0, 0, 0, 0.92)); z-index: 10; }
-  .card { background: rgba(24, 18, 10, 0.92); border: 1px solid rgba(255, 220, 150, 0.3); border-radius: 10px; padding: 26px 34px; width: 640px; max-width: 94vw; }
+  .card { background: rgba(24, 18, 10, 0.92); border: 1px solid rgba(255, 220, 150, 0.3); border-radius: 10px; padding: 22px 34px; width: 680px; max-width: 94vw; max-height: 94vh; overflow-y: auto; }
   .card h1 { margin: 0; font-size: 46px; letter-spacing: 6px; color: #e8b04a; text-shadow: 0 3px 0 #5a3a10; }
   .card .sub { opacity: 0.75; margin-bottom: 18px; }
-  .opt { margin: 12px 0; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .opt { margin: 9px 0; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .opt label { width: 150px; opacity: 0.85; }
   .seg button, .btn { background: rgba(255, 255, 255, 0.07); color: #f0e6d0; border: 1px solid rgba(255, 220, 150, 0.3); padding: 7px 14px; border-radius: 5px; cursor: pointer; font: inherit; }
   .seg button.on { background: #e8b04a; color: #1b1308; font-weight: bold; }
@@ -126,7 +126,8 @@
   <div class="card">
     <h1>SANDSTURM</h1>
     <div class="sub">Taktik-Shooter · Karte „Oase“ · Angreifer gegen Verteidiger mit Bots</div>
-    <div class="opt"><label>Karte</label><div class="seg" id="optMap"><button data-v="oase" class="on">Oase (Wüste)</button><button data-v="altstadt">Altstadt (Mittelmeer)</button></div></div>
+    <div class="opt"><label>Karte</label><div class="seg" id="optMap"><button data-v="oase" class="on">Oase (Wüste)</button><button data-v="altstadt">Altstadt (Mittelmeer)</button><button data-v="borgo">Borgo (Toskana)</button></div></div>
+    <div class="opt"><label>Vollbild</label><div class="seg" id="optFull"><button data-v="0" class="on">Aus</button><button data-v="1">An</button></div></div>
     <div class="opt"><label>Team</label><div class="seg" id="optTeam"><button data-v="T">Terroristen</button><button data-v="CT">Antiterror</button><button data-v="auto" class="on">Automatisch</button></div></div>
     <div class="opt"><label>Spieler pro Team</label><div class="seg" id="optSize"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5" class="on">5</button></div></div>
     <div class="opt"><label>Bot-Schwierigkeit</label><div class="seg" id="optDiff"><button data-v="leicht">Einfach</button><button data-v="normal" class="on">Mittel</button><button data-v="schwer">Schwer</button><button data-v="gemischt">Gemischt</button></div></div>

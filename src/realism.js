@@ -244,11 +244,11 @@ export class SunPass extends Pass {
             float onScreen = smoothstep(-0.15, 0.1, min(min(sunPos.x, sunPos.y), min(1.0 - sunPos.x, 1.0 - sunPos.y)));
             vis *= onScreen;
             vec3 rays = vec3(1.0, 0.84, 0.6) * texture2D(tRays, vUv).r;
-            c += rays * strength * 0.6;
+            c += rays * strength * 0.45;
             // Sonnenhof und anamorpher Streifen
             vec2 d = (vUv - sunPos) * vec2(aspect, 1.0);
             float ds = length(d);
-            c += vec3(1.0, 0.9, 0.72) * (exp(-ds * ds * 22.0) * 0.4 + exp(-ds * 7.0) * 0.1) * vis * strength;
+            c += vec3(1.0, 0.9, 0.72) * (exp(-ds * ds * 22.0) * 0.25 + exp(-ds * 7.0) * 0.06) * vis * strength;
             c += vec3(0.85, 0.9, 1.0) * exp(-abs(d.y) * 220.0) * exp(-abs(d.x) * 2.2) * 0.25 * vis * strength;
             // Blendenflecke entlang der Linie Sonne -> Bildmitte
             vec2 axis = vec2(0.5) - sunPos;

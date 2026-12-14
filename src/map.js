@@ -227,7 +227,96 @@ const ALTSTADT = {
   },
 };
 
-export const MAPS = { oase: OASE, altstadt: ALTSTADT };
+// ================= Karte 3: „Borgo“ (toskanisches Bergdorf) =================
+// Eigenes Layout: T im Südwesten (Weinberg), CT im Nordosten (Kirche),
+// Piazza in der Mitte, Bombenplatz A im Nordwesten (Klosterhof), B im Südosten (Markt).
+const BORGO = {
+  id: 'borgo', name: 'Borgo', theme: 'toskana',
+  build() {
+    rect(3, 50, 14, 11);   // T-Spawn (Weinberg)
+    rect(43, 3, 14, 10);   // CT-Spawn (Kirchplatz)
+    rect(4, 4, 15, 13);    // Bombenplatz A (Klosterhof)
+    rect(41, 46, 15, 13);  // Bombenplatz B (Markt)
+    rect(22, 24, 16, 14);  // Piazza
+    rect(6, 17, 4, 33);    // Weinberggasse (T -> A)
+    rect(16, 44, 4, 7);    // Treppe zur Piazza
+    rect(16, 38, 8, 6);    // Brunnengasse
+    rect(17, 54, 25, 4);   // Untere Gasse (T -> B)
+    rect(8, 21, 15, 4);    // Querweg Piazza -> A
+    rect(14, 17, 4, 4);    // Klostertor
+    rect(38, 34, 4, 12);   // Marktgasse (Piazza -> B)
+    rect(19, 6, 24, 4);    // Obere Straße (CT -> A)
+    rect(30, 10, 4, 14);   // Kirchgasse (CT -> Piazza)
+    rect(50, 13, 4, 33);   // Ostweg (CT -> B)
+    rect(38, 28, 12, 3);   // Cantina (überdacht)
+    rect(33, 25, 4, 3, 'p'); // Bühne auf der Piazza
+    rect(52, 55, 3, 3, 'p'); // Laderampe am Markt
+    // Tore
+    setMany([[34, 54], [34, 55], [34, 57]], 'D');
+    setMany([[50, 36], [52, 36], [53, 36]], 'D');
+    // Kisten
+    setMany([[8, 8], [9, 8], [8, 9], [14, 12], [15, 12], [12, 5]], 'c');
+    setMany([[9, 9], [17, 14]], 'C');
+    setMany([[45, 50], [46, 50], [45, 51], [52, 49], [43, 56]], 'c');
+    setMany([[46, 51], [49, 55]], 'C');
+    setMany([[25, 27], [26, 27], [29, 32], [35, 35]], 'c');
+    setMany([[24, 35], [31, 27]], 'C');
+    setMany([[40, 40], [22, 55], [38, 57], [7, 30], [52, 20], [5, 52], [6, 52], [45, 5]], 'c');
+    setMany([[39, 43], [28, 54], [8, 40], [51, 40], [14, 58], [55, 10]], 'C');
+    // Weinberg-Höfe hinter niedrigen Mauern
+    rect(11, 26, 8, 10, 'g'); setMany([[10, 27], [10, 28], [10, 29], [10, 30], [10, 31], [10, 32], [10, 33], [10, 34]], 'w');
+    rect(40, 14, 9, 10, 'g'); setMany([[49, 15], [49, 16], [49, 17], [49, 18], [49, 19], [49, 20], [49, 21], [49, 22]], 'w');
+    // Fässer & Sandsäcke
+    setMany([[4, 59], [16, 5], [37, 24], [55, 47], [43, 4], [21, 40], [39, 29]], 'b');
+    setMany([[14, 18], [15, 18], [38, 9], [39, 9], [50, 44], [51, 44]], 'S');
+    roofRect(38, 28, 12, 3); roofRect(24, 54, 8, 4); roofRect(26, 6, 6, 4);
+  },
+  sites: { A: [5, 5, 17, 15, [10, 11]], B: [42, 47, 54, 57, [48, 52]] },
+  buy: { T: [3, 49, 17, 61], CT: [42, 2, 57, 13] },
+  spawns: { T: [4, 51, 15, 59], CT: [44, 4, 55, 11] },
+  routes: {
+    A: [[[8, 45], [8, 30], [8, 22], [8, 15]], [[17, 47], [20, 40], [25, 31], [18, 23], [16, 18], [12, 12]]],
+    B: [[[20, 56], [30, 56], [38, 56], [45, 53]], [[17, 47], [20, 40], [30, 34], [39, 38], [40, 44], [47, 48]]],
+  },
+  ctHolds: {
+    A: [[[12, 7], [20, 8]], [[16, 10], [8, 20]], [[6, 14], [8, 20]], [[11, 15], [16, 19]]],
+    B: [[[48, 49], [51, 40]], [[53, 53], [40, 55]], [[44, 48], [39, 44]], [[50, 57], [40, 56]]],
+    MID: [[[31, 15], [30, 25]], [[35, 8], [25, 8]]],
+  },
+  tHolds: {
+    A: [[[7, 6], [25, 8]], [[13, 9], [16, 19]], [[17, 7], [25, 8]], [[5, 11], [8, 20]]],
+    B: [[[44, 55], [30, 56]], [[54, 50], [51, 40]], [[49, 47], [51, 40]], [[42, 49], [39, 42]]],
+  },
+  paved: (cx, cz) => !inR(cx, cz, 3, 50, 16, 60),
+  concrete: (cx, cz) => inR(cx, cz, 38, 28, 49, 30),
+  flag: (cx, cz) => inR(cx, cz, 22, 24, 37, 37) || inR(cx, cz, 4, 4, 18, 16) || inR(cx, cz, 43, 3, 56, 12),
+  beamAlongX: () => true,
+  lamps: [[43.5, 29.5], [28, 55.5], [29, 7.5], [47, 29.5]],
+  lintels: [[69, 112, 8.4, Math.PI / 2], [104, 73, 8.4, 0]],
+  gardens: [[11, 26, 8, 10], [40, 14, 9, 10]],
+  signs: [
+    ['← A', '#8a2a1a', 26, 2.2, 100.02, 0], ['A', '#8a2a1a', 20, 2.6, 8.02, 0, 1.6, 1.6],
+    ['B', '#8a2a1a', 96, 2.6, 117.98, Math.PI, 1.6, 1.6], ['PIAZZA', '#7a3a1a', 52, 2.6, 48.02, 0, 3.4, 1.5],
+    ['BORGO', '#2a5a8a', 6.02, 2.4, 110, Math.PI / 2, 3, 1.4], ['CANTINA', '#6a2a4a', 88, 2.4, 56.02, 0, 3, 1.4],
+  ],
+  loc(cx, cz) {
+    if (cx <= 17 && cz >= 49) return 'T-Spawn (Weinberg)';
+    if (cx >= 42 && cz <= 13) return 'CT-Spawn (Kirchplatz)';
+    if (cz >= 54 && cx > 17) return 'Untere Gasse';
+    if (cx >= 6 && cx <= 9 && cz >= 17) return 'Weinberggasse';
+    if (cx >= 16 && cx <= 23 && cz >= 38) return 'Brunnengasse';
+    if (cx >= 22 && cx <= 37 && cz >= 24 && cz <= 37) return 'Piazza';
+    if (cx >= 38 && cz >= 28 && cz <= 30 && cx <= 49) return 'Cantina';
+    if (cx >= 38 && cx <= 41 && cz >= 34) return 'Marktgasse';
+    if (cx >= 50 && cz >= 13) return 'Ostweg';
+    if (cx >= 30 && cx <= 33 && cz >= 10) return 'Kirchgasse';
+    if (cz >= 6 && cz <= 9 && cx >= 19) return 'Obere Straße';
+    if (cz >= 17 && cz <= 24) return 'Klostertor';
+    return '';
+  },
+};
+
+export const MAPS = { oase: OASE, altstadt: ALTSTADT, borgo: BORGO };
 
 function hsh(x, z) { let h = (Math.imul(x, 374761393) + Math.imul(z, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
 export const cellCenter = (cx, cz) => ({ x: (cx + 0.5) * CELL, z: (cz + 0.5) * CELL });
