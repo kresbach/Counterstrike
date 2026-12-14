@@ -111,9 +111,17 @@ export function buildWorld(scene, quality) {
   [0, 1, 2, 3].forEach((v) => { mats['plasterS' + v] = std(T.plaster[v]); });
   for (const k of ['plaster0', 'plaster1', 'plaster2', 'plaster3']) mats[k].normalScale.set(1.2, 1.2);
   mats.cobF.normalScale.set(1.4, 1.4);
-  for (const k of ['plaster0', 'plaster1', 'plaster2', 'plaster3', 'plasterS0', 'plasterS1', 'plasterS2', 'plasterS3', 'stoneV', 'stone', 'doorV', 'door', 'roofTop', 'concrete']) weather(mats[k], 'wall');
-  for (const k of ['sandF', 'cobF', 'conF', 'grassF', 'flagV']) weather(mats[k], 'ground');
-  for (const k of ['wood', 'burlap', 'bark', 'pot']) weather(mats[k], 'generic');
+  // Verwitterung + Parallax-Tiefe (Höhenkarte, Tiefe in Metern)
+  const P = (t, d) => ({ tex: t.heightMap, depth: d });
+  [0, 1, 2, 3].forEach((v) => { weather(mats['plaster' + v], 'wall', P(T.plaster[v], 0.014)); weather(mats['plasterS' + v], 'wall'); });
+  weather(mats.stoneV, 'wall', P(T.stone, 0.03)); weather(mats.stone, 'wall', P(T.stone, 0.03));
+  weather(mats.doorV, 'wall', P(T.door, 0.01)); weather(mats.door, 'wall', P(T.door, 0.01));
+  weather(mats.roofTop, 'wall', P(T.concrete, 0.008)); weather(mats.concrete, 'wall', P(T.concrete, 0.008));
+  weather(mats.sandF, 'ground', P(T.sand, 0.018)); weather(mats.cobF, 'ground', P(T.cobbles, 0.04));
+  weather(mats.conF, 'ground', P(T.concrete, 0.008)); weather(mats.grassF, 'ground', P(T.grass, 0.012));
+  weather(mats.flagV, 'ground', P(T.flag, 0.025));
+  weather(mats.wood, 'generic', P(T.crate[1], 0.012));
+  for (const k of ['burlap', 'bark', 'pot']) weather(mats[k], 'generic');
 
   const gb = {};
   const G = (k) => (gb[k] || (gb[k] = new GB()));
@@ -343,9 +351,10 @@ export function buildWorld(scene, quality) {
 
   // Punktlichter (Tunnel)
   const pl = [];
-  if (quality !== 'low') for (const l of lights.slice(0, 5)) {
+  if (quality !== 'low') for (const l of lights.slice(0, quality === 'ultra' ? 5 : 3)) {
     const p = new THREE.PointLight(l.color, l.intensity, l.dist, 1.6);
     p.position.copy(l.pos);
+    p.userData.base = l.intensity;
     scene.add(p); pl.push(p);
   }
   return { lights: pl };
@@ -420,9 +429,11 @@ function addWindow(deco, f, s, y, r) {
   const at = (off, yy = y) => { const p = faceAt(f, s, yy, off); return [p.x, yy, p.z]; };
   const w = 0.95, hh = 1.35;
   // Rahmen
-  let p = at(0.06); deco.add('stone', new THREE.BoxGeometry(w + 0.3, 0.12, 0.14), mtx(p[0], y - hh / 2 - 0.06, p[2], ry));
-  p = at(0.04); deco.add('stone', new THREE.BoxGeometry(w + 0.2, 0.1, 0.1), mtx(p[0], y + hh / 2 + 0.05, p[2], ry));
-  for (const d of [-1, 1]) { const q = faceAt(f, s + d * (w / 2 + 0.05), y, 0.04); deco.add('stone', new THREE.BoxGeometry(0.1, hh, 0.1), mtx(q.x, y, q.z, ry)); }
+  // tiefe Laibung: Umrahmung steht 20 cm vor, dadurch wirkt das Fenster eingelassen
+  let p = at(0.13); deco.add('stone', new RoundedBoxGeometry(w + 0.34, 0.12, 0.26, 2, 0.015), mtx(p[0], y - hh / 2 - 0.06, p[2], ry));
+  p = at(0.1); deco.add('stone', new RoundedBoxGeometry(w + 0.28, 0.16, 0.2, 2, 0.015), mtx(p[0], y + hh / 2 + 0.08, p[2], ry));
+  p = at(0.11); deco.add('stone', new RoundedBoxGeometry(w + 0.4, 0.05, 0.22, 1, 0.01), mtx(p[0], y + hh / 2 + 0.18, p[2], ry));
+  for (const d of [-1, 1]) { const q = faceAt(f, s + d * (w / 2 + 0.07), y, 0.1); deco.add('stone', new RoundedBoxGeometry(0.14, hh + 0.02, 0.2, 2, 0.015), mtx(q.x, y, q.z, ry)); }
   // Glas & Sprossen
   p = at(0.012); deco.add(r < 0.35 ? 'glassDark' : 'glass', new THREE.PlaneGeometry(w, hh), mtx(p[0], y, p[2], ry));
   p = at(0.025); deco.add('wood', new THREE.BoxGeometry(0.04, hh, 0.03), mtx(p[0], y, p[2], ry));
@@ -430,12 +441,12 @@ function addWindow(deco, f, s, y, r) {
   if (r < 0.6) {
     // Fensterläden (aufgeklappt)
     for (const d of [-1, 1]) {
-      const q = faceAt(f, s + d * (w / 2 + 0.36), y, 0.08);
+      const q = faceAt(f, s + d * (w / 2 + 0.4), y, 0.2);
       deco.add('door', new THREE.BoxGeometry(0.5, hh + 0.05, 0.035), mtx(q.x, y, q.z, ry + d * 0.25));
     }
   } else if (r < 0.8) {
     // Gitter
-    for (let k = -2; k <= 2; k++) { const q = faceAt(f, s + k * 0.19, y, 0.09); deco.add('iron', new THREE.CylinderGeometry(0.012, 0.012, hh, 4), mtx(q.x, y, q.z)); }
+    for (let k = -2; k <= 2; k++) { const q = faceAt(f, s + k * 0.19, y, 0.17); deco.add('iron', new THREE.CylinderGeometry(0.012, 0.012, hh, 4), mtx(q.x, y, q.z)); }
   }
 }
 function roofProp(deco, x, h, z, r) {
@@ -452,7 +463,7 @@ function roofProp(deco, x, h, z, r) {
 
 // ---------------- Sandverwehungen, Geröll, Steine ----------------
 function buildGroundDetail(scene, T, paved, quality) {
-  const sandMat = weather(new THREE.MeshStandardMaterial({ map: T.sand.map, normalMap: T.sand.normalMap, roughness: 1, color: 0xc4b292 }), 'ground');
+  const sandMat = weather(new THREE.MeshStandardMaterial({ map: T.sand.map, normalMap: T.sand.normalMap, roughness: 1, color: 0xc4b292 }), 'ground', { tex: T.sand.heightMap, depth: 0.015 });
   const rockMat = weather(new THREE.MeshStandardMaterial({ map: T.stone.map, normalMap: T.stone.normalMap, roughness: 0.95, color: 0xc8b89a }), 'generic');
   const drift = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2);
   // Rand der Verwehung flach auslaufen lassen
@@ -524,7 +535,7 @@ function buildGroundDetail(scene, T, paved, quality) {
 
 // ---------------- Kisten, Fässer, Sandsäcke ----------------
 function buildProps(scene, T, mats, quality) {
-  const crateMats = T.crate.map((t) => weather(new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughness: 0.85 }), 'generic'));
+  const crateMats = T.crate.map((t) => weather(new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughness: 0.85 }), 'generic', { tex: t.heightMap, depth: 0.012 }));
   const gLow = new RoundedBoxGeometry(0.97, 0.9, 0.97, 2, 0.015);
   const gTall = new RoundedBoxGeometry(0.97, 1.15, 0.97, 2, 0.015);
   const inst = new Map();

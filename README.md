@@ -15,7 +15,8 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
   G3SG1, SG 550, M249, Messer, HE-, Blend- und Rauchgranate, C4
 - Rückstoß- und Streuungsmodell (Bewegung, Sprung, Ducken, Dauerfeuer), Trefferzonen (Kopf ×4), Weste/Helm, Durchschuss durch Kisten und Holztore
 - Geldsystem mit Kill-Prämien, Sieg-/Niederlagenbonus, Kaufmenü (B) in der Kaufzone
-- Bombe legen (E) auf A/B, entschärfen (E, 10 s, mit Set 5 s), 35 s Zünder
+- Bombe legen (E) auf A/B, entschärfen (E, 10 s, mit Set 5 s, auch aus 1–2 m Abstand), 35 s Zünder
+- Startzeit zum Waffenkauf im Menü einstellbar (3–20 s, Standard 10 s)
 - Bots in drei Stufen – Einfach, Mittel, Schwer – oder „Gemischt“ (jeder Bot mit eigener Stufe, sichtbar in der Punkteliste). Die Stufen unterscheiden sich in Reaktionszeit, Treffsicherheit, Kopfschüssen, Rückstoßkontrolle, Sichtfeld, Gehör, Ausweichen, Granateneinsatz und Kaufverhalten. Außerdem: Routenplanung (A*), Teamtaktik (Plätze halten, Rotieren, Bombe holen), Gehör, Granaten
 - Radar, Killfeed, Punkteliste (Tab), Zuschauermodus nach dem Tod, Seitenwechsel nach 15 Runden, Sieg mit 16 Runden
 - Alle Grafiken und Sounds werden prozedural erzeugt (keine externen Assets)
@@ -23,7 +24,11 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
 - Figuren mit Gelenkskelett und IK: Terroristen (Sturmhaube oder Kufiya, Tarnhose, Brustgeschirr) und Polizei-SEK (Helm mit Gehörschutz, Schutzbrille, Plattenträger mit „POLIZEI“-Aufnähern, Knieschoner)
 - Detaillierte Waffenmodelle mit beweglichen Teilen (Magazin, Spannhebel, Pumpe, Kammerstängel), Ego-Ansicht mit Händen, Hülsenauswurf und Nachladeanimationen
 - Verwitterung per Shader (Schmutz am Wandfuß, Laufspuren, großflächige Farbvariation), Sandverwehungen, Geröll und Kiesel, Farbkorrektur mit Vignette und Filmkorn, Gebrauchsspuren auf Waffen
-- Grafikstufen: Schnell / Schön / Ultra
+- Parallax Occlusion Mapping: Pflaster, Steine, Putz, Holz und Sand mit echter Tiefenwirkung; tiefe Fensterlaibungen
+- Sonnenstrahlen (God Rays) mit Linsenreflexen, exponentieller Dunst für Luftperspektive, tiefer stehende Sonne für längere Schatten
+- Gut sichtbare Leuchtspuren
+- Grafikstufen: Schnell / Schön / Ultra, dazu dynamische Auflösung bei niedriger Bildrate
+- Ruckelfrei: Shader werden vorab übersetzt, Lichter nie umgeschaltet (keine Neukompilierung), Ego-Waffen zwischengespeichert, Schutz gegen ungültige Pixel (keine schwarzen Balken)
 
 ## Steuerung
 

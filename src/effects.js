@@ -13,7 +13,7 @@ export class Effects {
     this.smokeTex = TX.smokeSprite();
     this.flameTex = TX.flameSprite();
     // Leuchtspuren: zwei gekreuzte Streifen, die mit Geschossgeschwindigkeit fliegen
-    const tg = new THREE.PlaneGeometry(0.035, 1); tg.rotateX(Math.PI / 2); tg.translate(0, 0, -0.5);
+    const tg = new THREE.PlaneGeometry(0.07, 1); tg.rotateX(Math.PI / 2); tg.translate(0, 0, -0.5);
     const tg2 = tg.clone(); tg2.rotateZ(Math.PI / 2);
     const tracerGeo = new THREE.BufferGeometry();
     {
@@ -25,9 +25,9 @@ export class Effects {
       tracerGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       tracerGeo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     }
-    const tracerMat = new THREE.MeshBasicMaterial({ map: this.tracerTexture(), color: 0xffe2a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const tracerMat = new THREE.MeshBasicMaterial({ map: this.tracerTexture(), color: new THREE.Color(0xffd890).multiplyScalar(3.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     this.tracers = [];
-    for (let i = 0; i < 48; i++) {
+    for (let i = 0; i < 64; i++) {
       const m = new THREE.Mesh(tracerGeo, tracerMat.clone());
       m.visible = false; m.frustumCulled = false;
       scene.add(m);
@@ -71,7 +71,8 @@ export class Effects {
     this.debrisMat = new THREE.MeshStandardMaterial({ color: 0x8a7a62, roughness: 0.9 });
     this.smokes = [];
     this.lights = [];
-    for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffb060, 0, 8, 2); scene.add(l); this.lights.push({ l, life: 0, max: 1, peak: 0 }); }
+    // wenige, dauerhaft vorhandene Lichter (an/aus nur über die Helligkeit → keine Shader-Neukompilierung)
+    for (let i = 0; i < 2; i++) { const l = new THREE.PointLight(0xffb060, 0, 8, 2); scene.add(l); this.lights.push({ l, life: 0, max: 1, peak: 0 }); }
     this.li = 0;
     this.rings = [];
     this.ringMat = new THREE.MeshBasicMaterial({ map: this.soft, color: 0xffe0c0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -99,7 +100,7 @@ export class Effects {
     t.travelled = 0; t.life = 1;
     t.m.visible = true;
     t.m.quaternion.setFromUnitVectors(_z, _v.copy(t.dir).negate());
-    t.m.material.opacity = 0.9;
+    t.m.material.opacity = 1;
   }
 
   // kind: 'stone' | 'wood' | 'metal' | 'sand'
@@ -283,12 +284,14 @@ export class Effects {
     // Leuchtspuren
     for (const t of this.tracers) {
       if (t.life <= 0) continue;
-      t.travelled += dt * 420;
-      const len = Math.min(3.5, t.travelled);
+      t.travelled += dt * 300;
+      const len = Math.min(6, t.travelled);
       const head = Math.min(t.dist, t.travelled);
       if (t.travelled - len > t.dist) { t.life = 0; t.m.visible = false; continue; }
       t.m.position.copy(t.from).addScaledVector(t.dir, head);
-      t.m.scale.set(1, 1, Math.max(0.05, Math.min(len, head)));
+      // mit der Entfernung breiter, damit weit entfernte Spuren sichtbar bleiben
+      const w = this.camPos ? Math.max(0.7, Math.min(4, t.m.position.distanceTo(this.camPos) / 22)) : 1;
+      t.m.scale.set(w, w, Math.max(0.05, Math.min(len, head)));
     }
     // Funken
     const sp = this.sparkPos;

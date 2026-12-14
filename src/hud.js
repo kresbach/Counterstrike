@@ -36,9 +36,9 @@ export class HUD {
     this.radarMap = c; this.radarScale = s;
   }
 
-  notice(text, dur = 2.5) { this.el.notice.textContent = text; this.noticeUntil = this.g.now + dur; }
-  center(text, color = '#f0e6d0', dur = 3) { this.el.center.textContent = text; this.el.center.style.color = color; this.centerUntil = this.g.now + dur; }
-  moneyDelta(v) { this.el.mdelta.textContent = (v >= 0 ? '+$' : '-$') + Math.abs(v); this.el.mdelta.style.color = v >= 0 ? '#8fdc6e' : '#ff6a4a'; this.moneyDeltaUntil = this.g.now + 2.5; }
+  notice(text, dur = 2.5) { this.txt(this.el.notice, text); this.noticeUntil = this.g.now + dur; }
+  center(text, color = '#f0e6d0', dur = 3) { this.txt(this.el.center, text); this.el.center.style.color = color; this.centerUntil = this.g.now + dur; }
+  moneyDelta(v) { this.txt(this.el.mdelta, (v >= 0 ? '+$' : '-$') + Math.abs(v)); this.el.mdelta.style.color = v >= 0 ? '#8fdc6e' : '#ff6a4a'; this.moneyDeltaUntil = this.g.now + 2.5; }
   hurt(amount, angle) { this.hurtAlpha = Math.min(0.9, this.hurtAlpha + amount / 60); if (angle !== null) { this.hitAlpha = 1; this.hitAngle = angle; } }
 
   kill(att, vic, weaponName, hs) {
@@ -53,23 +53,27 @@ export class HUD {
     while (this.el.killfeed.children.length > 6) this.el.killfeed.lastChild.remove();
   }
 
+  // DOM nur bei Änderung anfassen (spart Layout-Arbeit pro Bild)
+  txt(el, v) { v = String(v); if (el._t !== v) { el._t = v; el.textContent = v; } }
+  sty(el, k, v) { const key = '_s' + k; if (el[key] !== v) { el[key] = v; el.style[k] = v; } }
+
   update(dt) {
     const g = this.g, p = g.player, now = g.now;
     const v = g.viewEntity();
     const ve = v || p;
-    this.el.hpv.textContent = Math.max(0, Math.ceil(ve.hp));
+    this.txt(this.el.hpv, Math.max(0, Math.ceil(ve.hp)));
     this.el.hpv.style.color = ve.hp <= 25 ? '#ff5a3c' : '';
-    this.el.armv.textContent = Math.ceil(ve.armor);
-    this.el.armicon.textContent = ve.helmet ? '⛑' : '⛉';
+    this.txt(this.el.armv, Math.ceil(ve.armor));
+    this.txt(this.el.armicon, ve.helmet ? '⛑' : '⛉');
     this.el.money.firstChild.textContent = '$' + p.money;
-    if (now > this.moneyDeltaUntil) this.el.mdelta.textContent = '';
+    if (now > this.moneyDeltaUntil) this.txt(this.el.mdelta, '');
     // Munition
     const gun = ve.curGun();
     const def = ve.curDef();
-    this.el.wname.textContent = def.name + (gun && gun.silenced ? ' (Schalldämpfer)' : '') + (gun && gun.burstMode ? ' (Feuerstoß)' : '');
-    if (gun) { this.el.mag.textContent = gun.mag; this.el.res.textContent = '/ ' + gun.reserve; }
-    else if (def.type === 'grenade') { this.el.mag.textContent = ve.nades[ve.cur]; this.el.res.textContent = ''; }
-    else { this.el.mag.textContent = '–'; this.el.res.textContent = ''; }
+    this.txt(this.el.wname, def.name + (gun && gun.silenced ? ' (Schalldämpfer)' : '') + (gun && gun.burstMode ? ' (Feuerstoß)' : ''));
+    if (gun) { this.txt(this.el.mag, gun.mag); this.txt(this.el.res, '/ ' + gun.reserve); }
+    else if (def.type === 'grenade') { this.txt(this.el.mag, ve.nades[ve.cur]); this.txt(this.el.res, ''); }
+    else { this.txt(this.el.mag, '–'); this.txt(this.el.res, ''); }
     // Zeit
     let t, bombT = false;
     if (g.phase === 'freeze') t = g.phaseEnd - now;
@@ -77,15 +81,15 @@ export class HUD {
     else if (g.phase === 'live') t = g.phaseEnd - now;
     else t = 0;
     t = Math.max(0, t);
-    this.el.timer.textContent = bombT ? '💣 ' + Math.ceil(t) : Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+    this.txt(this.el.timer, bombT ? '💣 ' + Math.ceil(t) : Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'));
     this.el.timer.classList.toggle('bomb', bombT);
     // Punktestand
-    this.el.scoreT.textContent = g.score.T; this.el.scoreCT.textContent = g.score.CT;
-    this.el.aliveT.textContent = g.entities.filter((e) => e.team === 'T' && e.alive).length + ' ♟';
-    this.el.aliveCT.textContent = '♟ ' + g.entities.filter((e) => e.team === 'CT' && e.alive).length;
-    this.el.round.textContent = 'Runde ' + g.roundNum;
-    if (now > this.centerUntil) this.el.center.textContent = '';
-    if (now > this.noticeUntil) this.el.notice.textContent = '';
+    this.txt(this.el.scoreT, g.score.T); this.txt(this.el.scoreCT, g.score.CT);
+    this.txt(this.el.aliveT, g.entities.filter((e) => e.team === 'T' && e.alive).length + ' ♟');
+    this.txt(this.el.aliveCT, '♟ ' + g.entities.filter((e) => e.team === 'CT' && e.alive).length);
+    this.txt(this.el.round, 'Runde ' + g.roundNum);
+    if (now > this.centerUntil) this.txt(this.el.center, '');
+    if (now > this.noticeUntil) this.txt(this.el.notice, '');
     for (const f of this.feed) if (now > f.t) f.d.remove();
     this.feed = this.feed.filter((f) => now <= f.t);
     this.el.bombicon.classList.toggle('hidden', !(p.alive && p.hasBomb));
@@ -96,17 +100,19 @@ export class HUD {
     this.el.scope.classList.toggle('hidden', !scoped);
     const showCross = !scoped && def.type !== 'sniper' && ve.alive;
     this.el.cross.style.display = showCross || (def.type === 'sniper' && !scoped && ve.alive) ? '' : 'none';
-    const sp = ve.spreadNow ? ve.spreadNow() : 0.01;
-    const gap = Math.max(3, Math.min(60, sp * (innerHeight / (2 * Math.tan((g.camera.fov * Math.PI) / 360))) * 0.9));
-    const len = 8, th = 2;
-    const s = (el, x, y, w, h2) => { el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.width = w + 'px'; el.style.height = h2 + 'px'; };
-    s(this.el.c1, -th / 2, -gap - len, th, len); s(this.el.c2, -th / 2, gap, th, len);
-    s(this.el.c3, -gap - len, -th / 2, len, th); s(this.el.c4, gap, -th / 2, len, th);
+    // Fadenkreuz bleibt immer gleich klein (einmalig gesetzt)
+    if (!this.crossSet) {
+      this.crossSet = true;
+      const gap = 4, len = 7, th = 2;
+      const s = (el, x, y, w, h2) => { el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.width = w + 'px'; el.style.height = h2 + 'px'; };
+      s(this.el.c1, -th / 2, -gap - len, th, len); s(this.el.c2, -th / 2, gap, th, len);
+      s(this.el.c3, -gap - len, -th / 2, len, th); s(this.el.c4, gap, -th / 2, len, th);
+    }
     // Blendung / Treffer
     const blind = Math.max(0, Math.min(1, (ve.blindUntil - now) / 1.5)) * ve.blindStrength;
-    this.el.blind.style.opacity = blind.toFixed(3);
+    this.sty(this.el.blind, "opacity", blind.toFixed(3));
     this.hurtAlpha = Math.max(0, this.hurtAlpha - dt * 1.5);
-    this.el.hurt.style.opacity = this.hurtAlpha.toFixed(3);
+    this.sty(this.el.hurt, "opacity", this.hurtAlpha.toFixed(3));
     this.hitAlpha = Math.max(0, this.hitAlpha - dt * 1.2);
     const hd = this.el.hitdir.firstChild;
     hd.style.opacity = this.hitAlpha.toFixed(3);
@@ -116,20 +122,23 @@ export class HUD {
     if (p.planting) { prog = (now - p.planting) / ROUND.plant; label = 'Bombe wird gelegt …'; }
     if (p.defusing) { prog = (now - p.defusing) / (p.hasKit ? ROUND.defuseKit : ROUND.defuse); label = 'Bombe wird entschärft …'; }
     this.el.progress.classList.toggle('hidden', prog === null);
-    this.el.progresslabel.textContent = label;
+    this.txt(this.el.progresslabel, label);
     if (prog !== null) this.el.progress.firstChild.style.width = Math.min(100, prog * 100) + '%';
     // Zuschauer
     if (!p.alive) {
       const tgt = g.specTarget;
-      this.el.spec.textContent = tgt ? `Zuschauer: ${tgt.name} (${Math.ceil(tgt.hp)} HP) – Klick: nächster Spieler` : 'Du bist tot – warte auf die nächste Runde';
-    } else this.el.spec.textContent = '';
+      this.txt(this.el.spec, tgt ? `Zuschauer: ${tgt.name} (${Math.ceil(tgt.hp)} HP) – Klick: nächster Spieler` : 'Du bist tot – warte auf die nächste Runde');
+    } else this.txt(this.el.spec, '');
     // Zielname
     const tn = g.aimedEntity;
     if (tn) {
-      this.el.targetname.innerHTML = tn.team === p.team ? `<span class="${tn.team === 'T' ? 'tc' : 'ctc'}">Teamkamerad: ${tn.name} · ${Math.ceil(tn.hp)} HP</span>` : `<span style="color:#ff6a4a">Gegner: ${tn.name}${tn.skill ? ' (' + tn.skill.label + ')' : ''}</span>`;
-    } else this.el.targetname.textContent = '';
-    this.drawRadar(ve);
-    this.el.radarlabel.textContent = g.locationName(ve.pos);
+      const html = tn.team === p.team ? `<span class="${tn.team === 'T' ? 'tc' : 'ctc'}">Teamkamerad: ${tn.name} · ${Math.ceil(tn.hp)} HP</span>` : `<span style="color:#ff6a4a">Gegner: ${tn.name}${tn.skill ? ' (' + tn.skill.label + ')' : ''}</span>`;
+      if (this.el.targetname._t !== html) { this.el.targetname._t = html; this.el.targetname.innerHTML = html; }
+    } else this.txt(this.el.targetname, '');
+    // Radar mit ~30 Hz zeichnen
+    this.radarT = (this.radarT || 0) + dt;
+    if (this.radarT >= 1 / 30) { this.radarT = 0; this.drawRadar(ve); }
+    this.txt(this.el.radarlabel, g.locationName(ve.pos));
   }
 
   drawRadar(ve) {

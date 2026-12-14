@@ -897,6 +897,22 @@ export class ViewModel {
     if (key === this.key) return;
     this.key = key;
     this.rig.clear();
+    // Zwischenspeicher: Waffe + Arme nur einmal bauen (vermeidet Ruckler beim Waffenwechsel)
+    this.vmCache = this.vmCache || new Map();
+    const hit = this.vmCache.get(key);
+    if (hit) {
+      Object.assign(this, hit);
+      if (this.mag && this.magHome) this.mag.position.copy(this.magHome);
+      if (this.boltObj) { this.boltObj.position.copy(this.boltHome); this.boltObj.rotation.copy(this.boltRot); }
+      if (this.leftHand && this.leftHome) this.leftHand.position.copy(this.leftHome);
+      this.flashGroup.position.copy(this.ud.muzzle);
+      this.model.add(this.flashGroup);
+      this.flashGroup.scale.setScalar(hit.flashScale);
+      this.rig.add(this.gun);
+      this.cycleAnim = 0; this.kick = 0;
+      this.drawStart = performance.now();
+      return;
+    }
     const def = WEAPONS[id];
     const model = buildGun(id, { silenced: sil });
     const ud = model.userData;
@@ -982,6 +998,12 @@ export class ViewModel {
     this.rig.add(g);
     this.cycleAnim = 0; this.kick = 0;
     this.drawStart = performance.now();
+    this.vmCache.set(key, {
+      ud, def, model, gun: g, mag: this.mag, magHome: this.magHome, boltObj: this.boltObj, boltHome: this.boltHome, boltRot: this.boltRot,
+      pump: this.pump, pin: this.pin, rightHand, leftHand, leftHome: this.leftHome, leftParent: this.leftParent,
+      armR: this.armR, armL: this.armL, base: this.base, baseRot: this.baseRot, shR: this.shR, shL: this.shL,
+      flashScale: this.flashGroup.scale.x,
+    });
   }
   fire() {
     this.kick = 1;

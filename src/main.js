@@ -5,7 +5,7 @@ import { preload } from './textures.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
-const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high' };
+const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10 };
 try { Object.assign(opts, JSON.parse(localStorage.getItem('sandsturm-opts') || '{}')); } catch { /* egal */ }
 
 function bindSeg(id, key, num = false) {
@@ -19,7 +19,7 @@ function bindSeg(id, key, num = false) {
     });
   });
 }
-bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx');
+bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true);
 $('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
 $('optSens').addEventListener('input', (e) => { opts.sens = +e.target.value; $('sensv').textContent = opts.sens.toFixed(2); });
 $('optVol').value = opts.volume;
@@ -191,7 +191,7 @@ function frame(t) {
   if (!game.paused && !game.over) {
     // Feste Teilschritte für stabile Physik
     let rest = dt;
-    while (rest > 1e-4) { const s = Math.min(rest, 1 / 90); game.update(s); rest -= s; if (game.over) break; }
+    while (rest > 1e-4) { const s = Math.min(rest, 1 / 60); game.update(s); rest -= s; if (game.over) break; }
   }
   if (game) game.render(dt);
 }

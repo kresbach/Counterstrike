@@ -6,9 +6,10 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
-import { createGradePass } from './realism.js';
+import { createGradePass, SunPass } from './realism.js';
 
-export const SUN_DIR = new THREE.Vector3(0.55, 0.72, 0.42).normalize();
+// etwas tiefer stehende Sonne: längere Schatten, mehr Plastizität
+export const SUN_DIR = new THREE.Vector3(0.62, 0.57, 0.38).normalize();
 
 const SKY_VERT = `varying vec3 vDir;
 void main(){ vDir = normalize((modelMatrix*vec4(position,0.0)).xyz); vec4 p = projectionMatrix*viewMatrix*vec4((modelMatrix*vec4(position,1.0)).xyz,1.0); gl_Position = p.xyww; }`;
@@ -93,24 +94,29 @@ export function createLights(scene, quality) {
   };
 }
 
-export function createComposer(renderer, scene, camera, vmScene, vmCamera, quality) {
+export function createComposer(renderer, scene, camera, vmScene, vmCamera, quality, sky) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: quality === 'ultra' ? 4 : 0 });
   const composer = new EffectComposer(renderer, rt);
   const main = new RenderPass(scene, camera);
   composer.addPass(main);
   let gtao = null;
+  // Umgebungsverdeckung nur auf „Ultra“ (kostet viel Leistung)
+  const aoScale = 1;
   if (quality === 'ultra') {
-    gtao = new GTAOPass(scene, camera, size.x, size.y);
+    gtao = new GTAOPass(scene, camera, size.x * aoScale, size.y * aoScale);
     gtao.output = GTAOPass.OUTPUT.Default;
-    gtao.blendIntensity = 0.85;
-    gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.0, samples: 12 });
+    gtao.blendIntensity = 1.0;
+    gtao.updateGtaoMaterial({ radius: 0.9, distanceExponent: 1.6, thickness: 2.0, scale: 1.15, samples: 12 });
     gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
     composer.addPass(gtao);
   }
   const vm = new RenderPass(vmScene, vmCamera);
   vm.clear = false; vm.clearDepth = true;
   composer.addPass(vm);
+  // Sonnenstrahlen + Bereinigung ungültiger Pixel (NaN/Inf), bevor das Glühen sie zu schwarzen Balken verschmiert
+  const sun = new SunPass(scene, camera, sky, SUN_DIR);
+  sun.setSize(size.x, size.y); composer.addPass(sun);
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.28, 0.5, 0.92);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
@@ -122,7 +128,9 @@ export function createComposer(renderer, scene, camera, vmScene, vmCamera, quali
     composer, vm, gtao, grade,
     setSize(w, h) {
       composer.setSize(w, h);
-      if (gtao) gtao.setSize(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
+      const pr = renderer.getPixelRatio();
+      if (gtao) gtao.setSize(w * pr * aoScale, h * pr * aoScale);
+      if (sun) sun.setSize(w * pr, h * pr);
       grade.uniforms.res.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
     },
   };

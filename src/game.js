@@ -11,6 +11,7 @@ import { createCharacter } from './characters.js';
 import { ViewModel, buildGun } from './guns.js';
 import { createSky, makeEnvironment, createLights, createComposer, createDust, SUN_DIR } from './env.js';
 import { setAnisotropy } from './textures.js';
+import { setRealismQuality } from './realism.js';
 import { buildWorld } from './world.js';
 import { Effects } from './effects.js';
 import { HUD } from './hud.js';
@@ -22,19 +23,24 @@ const HIT_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 };
 export class Game {
   constructor(canvas, opts) {
     this.opts = opts;
+    if (opts.freeze != null) ROUND.freeze = Math.max(1, Math.min(30, +opts.freeze || 10));
     this.canvas = canvas;
     this.now = 0;
     const Q = this.quality = opts.gfx === 'low' || opts.gfx === 'ultra' ? opts.gfx : 'high';
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Q === 'low', powerPreference: 'high-performance', stencil: false });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, Q === 'ultra' ? 2 : Q === 'high' ? 1.25 : 1));
+    this.basePR = Math.min(devicePixelRatio, Q === 'ultra' ? 2 : Q === 'high' ? 1.25 : 1);
+    this.renderer.setPixelRatio(this.basePR);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = Q !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = Q !== 'high';
     this.renderer.autoClear = false;
     setAnisotropy(Q === 'low' ? 2 : Math.min(16, this.renderer.capabilities.getMaxAnisotropy()));
+    setRealismQuality(Q);
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0xd8cbb2, 70, 330);
+    // exponentieller Dunst: entfernte Gebäude verblassen natürlich (Luftperspektive)
+    this.scene.fog = new THREE.FogExp2(0xd6cab4, 0.0046);
     this.camera = new THREE.PerspectiveCamera(74, 1, 0.05, 1500);
     this.baseFov = 74;
     this.sky = createSky();
@@ -46,9 +52,10 @@ export class Game {
     this.world = buildWorld(this.scene, Q) || {};
     this.dust = Q === 'low' ? null : createDust(this.scene);
     this.effects = new Effects(this.scene, Q);
+    this.effects.camPos = this.camera.position;
     this.viewmodel = new ViewModel();
     this.viewmodel.setEnvironment(this.scene.environment);
-    this.post = Q === 'low' ? null : createComposer(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q);
+    this.post = Q === 'low' ? null : createComposer(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q, this.sky);
     this.hud = new HUD(this);
     this.entities = [];
     this.drops = [];
@@ -61,7 +68,8 @@ export class Game {
     this.phase = 'freeze'; this.phaseEnd = 0;
     this.bomb = { state: 'none', pos: new THREE.Vector3(), mesh: null, site: null };
     this.bombMesh = buildGun('c4', { world: true }); this.bombMesh.scale.setScalar(1.25); this.bombMesh.visible = false;
-    this.bombLight = new THREE.PointLight(0xff2000, 0, 4); this.bombMesh.add(this.bombLight);
+    // Bombenlicht direkt in der Szene (nie unsichtbar schalten: sonst werden alle Shader neu übersetzt)
+    this.bombLight = new THREE.PointLight(0xff2000, 0, 4); this.scene.add(this.bombLight);
     this.scene.add(this.bombMesh);
     this.specIdx = 0; this.specTarget = null;
     this.mouseDX = 0; this.mouseDY = 0;
@@ -69,7 +77,34 @@ export class Game {
     this.paused = false; this.over = false;
     this.setupTeams();
     this.resize();
+    this.prewarm();
     addEventListener('resize', () => this.resize());
+  }
+
+  // Dynamische Auflösung: bei niedriger Bildrate Renderauflösung senken, bei Reserve wieder anheben
+  adaptResolution(dt) {
+    const a = this.adapt || (this.adapt = { acc: 0, n: 0, t: 0, scale: 1 });
+    if (dt <= 0 || dt >= 0.2) return;
+    a.acc += dt; a.n++; a.t += dt;
+    if (a.t < 1.5) return;
+    const avg = a.acc / a.n; a.acc = 0; a.n = 0; a.t = 0;
+    let s = a.scale;
+    if (avg > 1 / 50) s = Math.max(0.5, s - (avg > 1 / 35 ? 0.15 : 0.08));
+    else if (avg < 1 / 75) s = Math.min(1, s + 0.05);
+    if (Math.abs(s - a.scale) > 0.01) { a.scale = s; this.renderer.setPixelRatio(this.basePR * s); this.resize(); }
+  }
+
+  // Alle Shader vorab übersetzen, damit es im Spiel nicht hakt
+  prewarm() {
+    const hidden = [];
+    this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    try {
+      this.renderer.compile(this.scene, this.camera);
+      if (this.post) this.post.composer.render(0.016);
+      else this.renderer.render(this.scene, this.camera);
+    } catch (err) { console.warn(err); }
+    for (const o of hidden) o.visible = false;
+    this.renderer.compile(this.viewmodel.scene, this.viewmodel.camera);
   }
 
   resize() {
@@ -384,7 +419,8 @@ export class Game {
         const h = this.rayEntity(e, o, dir, bt);
         if (h && h.t < bt) { best = e; bestHit = h; bt = h.t; }
       }
-      const showTracer = shooter.isBot ? Math.random() < 0.4 : first && Math.random() < 0.3;
+      // deutlich sichtbare Leuchtspuren (Bots fast immer, eigene Schüsse meistens)
+      const showTracer = shooter.isBot ? Math.random() < 0.85 : first && Math.random() < 0.75;
       if (best) {
         const hitPos = o.clone().addScaledVector(dir, bt);
         if (showTracer) this.effects.tracer(muzzle, hitPos);
@@ -786,7 +822,7 @@ export class Game {
     // Entschärfen
     if (b.defuser) {
       const e = b.defuser;
-      const near = Math.hypot(e.pos.x - b.pos.x, e.pos.z - b.pos.z) < 1.6;
+      const near = Math.hypot(e.pos.x - b.pos.x, e.pos.z - b.pos.z) < 2.9 && Math.abs(e.pos.y - b.pos.y) < 2;
       if (!e.alive || !e.input.use || !near) { e.defusing = 0; b.defuser = null; }
       else {
         const dur = e.hasKit ? ROUND.defuseKit : ROUND.defuse;
@@ -802,7 +838,8 @@ export class Game {
     } else if (this.phase === 'live') {
       for (const e of this.entities) {
         if (!e.alive || e.team !== 'CT' || !e.input.use) continue;
-        if (Math.hypot(e.pos.x - b.pos.x, e.pos.z - b.pos.z) < 1.6 && Math.abs(e.pos.y - b.pos.y) < 1.5) {
+        // großzügige Reichweite: auch aus 1–2 m Abstand entschärfbar
+        if (Math.hypot(e.pos.x - b.pos.x, e.pos.z - b.pos.z) < 2.6 && Math.abs(e.pos.y - b.pos.y) < 2) {
           b.defuser = e; e.defusing = this.now;
           if (e === this.player) this.hud.notice(e.hasKit ? 'Entschärfe mit Set (5 Sek.) …' : 'Entschärfe ohne Set (10 Sek.) …', 2);
           break;
@@ -922,7 +959,7 @@ export class Game {
       }
       if (this.aimedEntity && this.aimedEntity.team !== p.team && this.smokeBlocks(eye, this.aimedEntity.eye(new THREE.Vector3()))) this.aimedEntity = null;
     }
-    this.hud.update(dt);
+    this.hudDt = (this.hudDt || 0) + dt;
   }
 
   resolveCollisions() {
@@ -981,7 +1018,10 @@ export class Game {
     if (this.dust) this.dust.update(dt, cam.position, this.now);
     this.sky.position.copy(cam.position);
     this.sky.material.uniforms.time.value = this.now;
-    if (this.world.lights) for (const L of this.world.lights) L.visible = L.position.distanceToSquared(cam.position) < 900;
+    // Tunnellichter: sanft nach Entfernung ausblenden (nur Helligkeit ändern, Sichtbarkeit bleibt)
+    if (this.world.lights) for (const L of this.world.lights) { const d2 = L.position.distanceToSquared(cam.position); L.intensity = d2 > 1600 ? 0 : L.userData.base * Math.min(1, (1600 - d2) / 500); }
+    if (this.bomb.state === 'planted') this.bombLight.position.copy(this.bombMesh.position).y += 0.3;
+    this.hud.update(this.hudDt || dt); this.hudDt = 0;
     Sound.setListener(cam.position.x, cam.position.y, cam.position.z, v ? v.yaw : 0);
     const showVm = !!(v && !(v.zoom && v.curDef().type === 'sniper'));
     if (showVm) {
@@ -997,6 +1037,9 @@ export class Game {
       this.viewmodel.setWeapon(v);
       this.viewmodel.update(dt, v, this.now, this.mouseDX, this.mouseDY);
     }
+    // Schatten auf „Schön“ nur jedes zweite Bild neu berechnen
+    if (this.quality === 'high') this.renderer.shadowMap.needsUpdate = this.frameNo % 2 === 0;
+    this.adaptResolution(dt);
     if (this.post) {
       this.post.vm.enabled = showVm;
       this.post.grade.uniforms.time.value = this.now;

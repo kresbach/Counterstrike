@@ -20,7 +20,7 @@ export const WALK_MUL = 0.52;
 export const CROUCH_MUL = 0.34;
 
 export const ROUND = {
-  freeze: 5,
+  freeze: 10, // Startzeit, im Menü einstellbar
   time: 115,
   buy: 25,
   bomb: 35,

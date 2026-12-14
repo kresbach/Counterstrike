@@ -98,8 +98,22 @@ class Img {
     const map = new THREE.CanvasTexture(cc);
     map.colorSpace = THREE.SRGBColorSpace;
     const normalMap = new THREE.CanvasTexture(this.normalCanvas(strength));
-    for (const t of [map, normalMap]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ANISO; t.generateMipmaps = true; }
-    return { map, normalMap };
+    const heightMap = new THREE.CanvasTexture(this.heightCanvas());
+    for (const t of [map, normalMap, heightMap]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ANISO; t.generateMipmaps = true; }
+    return { map, normalMap, heightMap };
+  }
+  // Höhenkarte (normiert 0..1) für Parallax-Occlusion-Mapping
+  heightCanvas() {
+    const { w, h } = this, H = this.hgt;
+    let mn = Infinity, mx = -Infinity;
+    for (let i = 0; i < w * h; i++) { if (H[i] < mn) mn = H[i]; if (H[i] > mx) mx = H[i]; }
+    const k = mx > mn ? 255 / (mx - mn) : 0;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    const img = g.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) { const v = (H[i] - mn) * k; img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
+    g.putImageData(img, 0, 0);
+    return c;
   }
 }
 let ANISO = 8;
