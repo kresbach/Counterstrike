@@ -105,7 +105,8 @@ function pomNodes(mat, heightTex, depth) {
         const prev = p.sub(dOff);
         const after = hd.sub(cd);
         const before = float(1).sub(texture(heightTex, prev).grad(duv1, duv2).r).sub(cd.sub(dl));
-        const wgt = clamp(after.div(after.sub(before).add(1e-5)), 0, 1);
+        const den = after.sub(before);
+        const wgt = clamp(after.div(max(abs(den), 1e-5).mul(den.greaterThanEqual(0).select(1, -1))), 0, 1);
         const fin = mix(p, prev, wgt);
         const aoV = float(1).sub(float(1).sub(texture(heightTex, fin).grad(duv1, duv2).r).mul(0.35).mul(fade));
         res.assign(vec3(fin, aoV));
@@ -224,8 +225,14 @@ export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, qualit
     });
     return out;
   })();
-  // ungültige Werte begrenzen (sonst schwarze Flecken durch das Glühen)
-  const hdr = convertToTexture(vec4(min(max(col.rgb, 0), 64).add(rays), 1));
+  // ungültige Werte (NaN/Inf) ersetzen: das Glühen würde sie sonst über das ganze Bild verschmieren.
+  // Vergleiche statt min/max, weil min/max mit NaN je nach GPU NaN liefern.
+  const sane = Fn(([c]) => {
+    const ok = c.r.greaterThanEqual(0).and(c.g.greaterThanEqual(0)).and(c.b.greaterThanEqual(0))
+      .and(c.r.lessThan(6e4)).and(c.g.lessThan(6e4)).and(c.b.lessThan(6e4));
+    return ok.select(min(c, vec3(64)), vec3(0.5, 0.45, 0.4));
+  });
+  const hdr = convertToTexture(vec4(sane(col.rgb).add(rays), 1));
   const glow = bloom(hdr, 0.28, 0.5, 0.92);
   const mapped = renderOutput(hdr.add(glow));
   const aa = convertToTexture(fxaa(mapped));
@@ -257,7 +264,7 @@ export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, qualit
 
   const v = new THREE.Vector3(), f = new THREE.Vector3();
   return {
-    post, vmOn, gpu: true,
+    post, vmOn, gpu: true, sharp, baseSharp: sharp.value,
     render(showVm) {
       vmOn.value = showVm ? 1 : 0;
       vmScene.visible = showVm;

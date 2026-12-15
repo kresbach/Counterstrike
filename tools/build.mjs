@@ -31,11 +31,26 @@ const depthSamplerFix = {
   },
 };
 
+// three r170 (TSL): Normal-Mapping ohne Schutz gegen Division durch null -> NaN bei Flächen mit
+// konstanten Texturkoordinaten; auf echten GPUs verschmiert das Glühen das zu schwarzen Bildern.
+const normalMapFix = {
+  name: 'three-normalmap-nan',
+  setup(b) {
+    b.onLoad({ filter: /NormalMapNode\.js$/ }, async (args) => {
+      let src = await fs.promises.readFile(args.path, 'utf8');
+      const from = 'const scale = faceDirection.mul( det.inverseSqrt() );';
+      if (!src.includes(from)) throw new Error('three-normalmap-nan: Stelle nicht gefunden');
+      src = src.replace(from, 'const scale = faceDirection.mul( det.max( 1e-20 ).inverseSqrt() );');
+      return { contents: src, loader: 'js' };
+    });
+  },
+};
+
 const opts = {
   entryPoints: [path.join(here, '../src/main.js')],
   bundle: true, minify: !watch && !process.env.NOMIN, format: 'iife',
   outfile: path.join(here, '../dist/game.js'),
-  plugins: [threeAlias, depthSamplerFix], logLevel: 'info',
+  plugins: [threeAlias, depthSamplerFix, normalMapFix], logLevel: 'info',
 };
 if (watch) await (await esbuild.context(opts)).watch();
 else await esbuild.build(opts);

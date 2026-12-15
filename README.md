@@ -35,7 +35,7 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
 - Sonnenstrahlen (God Rays) mit Linsenreflexen, exponentieller Dunst für Luftperspektive, tiefer stehende Sonne für längere Schatten
 - Gut sichtbare Leuchtspuren
 - Grafikstufen: Schnell / Schön / Ultra, dazu dynamische Auflösung bei niedriger Bildrate, kontrastadaptives Nachschärfen
-- Auflösung im Startmenü wählbar: Auto (passt sich der Bildrate an) oder fest 100 % / 75 % / 50 %
+- Auflösung im Startmenü wählbar: Auto (passt sich der Bildrate an) oder fest 100 % / 75 % / 50 % der vollen Bildschirmauflösung (Retina: 50 % = normale Bildschirmauflösung), mit stärkerem Nachschärfen bei geringerer Auflösung
 - Renderer: WebGPU (Standard, wenn der Browser es kann) mit Node-Shadern (TSL) für Himmel, Verwitterung, Parallax, Sonnenstrahlen, Glühen, FXAA und Farbkorrektur; WebGL als Rückfallebene oder im Menü erzwingbar
 - Ruckelfrei: Shader werden vorab übersetzt, Lichter nie umgeschaltet (keine Neukompilierung), Ego-Waffen zwischengespeichert, Schutz gegen ungültige Pixel (keine schwarzen Balken)
 

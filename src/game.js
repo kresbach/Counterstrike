@@ -35,7 +35,9 @@ export class Game {
     this.basePR = Math.min(devicePixelRatio, Q === 'ultra' ? 2 : Q === 'high' ? 1.25 : 1);
     // feste Renderauflösung (Menü) oder automatisch an die Bildrate angepasst
     this.fixedRes = [1, 0.75, 0.5].includes(+opts.res) ? +opts.res : 0;
-    this.renderer.setPixelRatio(this.basePR * (this.fixedRes || 1));
+    // feste Stufen beziehen sich auf die volle Bildschirmauflösung (Retina: 100 % = 2-fache Pixeldichte)
+    const dpr = devicePixelRatio || 1;
+    this.renderer.setPixelRatio(this.fixedRes ? Math.max(0.5, dpr * this.fixedRes) : this.basePR);
     this.perfEl = opts.fps ? document.getElementById('perf') : null;
     if (this.perfEl) this.perfEl.classList.remove('hidden');
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -164,6 +166,13 @@ export class Game {
     const w = innerWidth, h = innerHeight;
     this.renderer.setSize(w, h, false);
     if (this.post) this.post.setSize(w, h);
+    // je geringer die Renderauflösung gegenüber dem Bildschirm, desto stärker nachschärfen
+    if (this.post) {
+      const k = Math.min(1, this.renderer.getPixelRatio() / (devicePixelRatio || 1));
+      const sh = this.post.gpu ? this.post.sharp : this.post.grade.uniforms.sharp;
+      if (this.post.baseSharp == null) this.post.baseSharp = sh.value;
+      sh.value = Math.min(1, this.post.baseSharp + (1 - k) * 1.2);
+    }
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     this.viewmodel.camera.aspect = w / h; this.viewmodel.camera.updateProjectionMatrix();
   }
