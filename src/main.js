@@ -5,7 +5,7 @@ import { preload } from './textures.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
-const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10, map: 'oase', full: 0, fps: 0 };
+const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10, map: 'oase', full: 0, fps: 0, res: 0 };
 try { Object.assign(opts, JSON.parse(localStorage.getItem('sandsturm-opts') || '{}')); } catch { /* egal */ }
 
 function bindSeg(id, key, num = false) {
@@ -19,7 +19,7 @@ function bindSeg(id, key, num = false) {
     });
   });
 }
-bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optMap', 'map'); bindSeg('optFull', 'full', true); bindSeg('optFps', 'fps', true);
+bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optMap', 'map'); bindSeg('optFull', 'full', true); bindSeg('optFps', 'fps', true); bindSeg('optRes', 'res', true);
 $('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
 $('optSens').addEventListener('input', (e) => { opts.sens = +e.target.value; $('sensv').textContent = opts.sens.toFixed(2); });
 $('optVol').value = opts.volume;

@@ -31,7 +31,9 @@ export class Game {
     const Q = this.quality = opts.gfx === 'low' || opts.gfx === 'ultra' ? opts.gfx : 'high';
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Q === 'low', powerPreference: 'high-performance', stencil: false });
     this.basePR = Math.min(devicePixelRatio, Q === 'ultra' ? 2 : Q === 'high' ? 1.25 : 1);
-    this.renderer.setPixelRatio(this.basePR);
+    // feste Renderauflösung (Menü) oder automatisch an die Bildrate angepasst
+    this.fixedRes = [1, 0.75, 0.5].includes(+opts.res) ? +opts.res : 0;
+    this.renderer.setPixelRatio(this.basePR * (this.fixedRes || 1));
     this.perfEl = opts.fps ? document.getElementById('perf') : null;
     if (this.perfEl) this.perfEl.classList.remove('hidden');
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -88,9 +90,10 @@ export class Game {
 
   // Dynamische Auflösung: bei niedriger Bildrate Renderauflösung senken, bei Reserve wieder anheben
   adaptResolution(dt) {
-    const a = this.adapt || (this.adapt = { acc: 0, n: 0, t: 0, scale: 1, blockUp: 0, raisedAt: -99 });
+    const a = this.adapt || (this.adapt = { acc: 0, n: 0, t: 0, scale: this.fixedRes || 1, blockUp: 0, raisedAt: -99 });
     if (dt <= 0) return;
     this.updatePerf(dt);
+    if (this.fixedRes) return;
     dt = Math.min(dt, 0.2); // einzelne Hänger nicht überbewerten
     // Größenwechsel kosten einen Ruckler (Puffer neu anlegen): nur selten und mit klarer Tendenz anpassen
     a.acc += dt; a.n++; a.t += dt;

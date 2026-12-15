@@ -53,7 +53,7 @@ export function createSky() {
 }
 
 export function makeEnvironment(renderer) {
-  const pm = new THREE.PMREMGenerator(renderer);
+  const pm = renderer.isWebGPURenderer ? new THREE.PMREMGenerator(renderer) : new THREE.WebGLPMREMGenerator(renderer);
   const s = new THREE.Scene();
   s.add(createSky());
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshBasicMaterial({ color: 0xb99a70 }));

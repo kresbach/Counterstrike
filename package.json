@@ -4,8 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --format=iife --outfile=dist/game.js",
-    "dev": "esbuild src/main.js --bundle --format=iife --outfile=dist/game.js --watch"
+    "build": "node tools/build.mjs",
+    "dev": "node tools/build.mjs --watch"
   },
   "repository": {
     "type": "git",
