@@ -64,6 +64,60 @@ const VARIANTS = {
   ],
 };
 
+// Materialien zusammenlegen: einfache MeshStandardMaterials mit denselben Texturen unterscheiden sich
+// oft nur in Farbe/Rauheit/Metall. Diese Werte wandern in Vertex-Attribute (color, rm), sodass
+// alle Teile mit gleichen Texturen EIN Material und damit EINEN Draw-Call teilen.
+const vcMats = new Map();
+function vcKey(m) {
+  if (m.type !== 'MeshStandardMaterial' || m.transparent || m.emissiveMap || m.emissive.getHex() !== 0 || m.vertexColors || m.envMapIntensity !== 1) return null;
+  return [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap].map((t) => (t ? t.uuid : '-')).join('|') + '|' + m.normalScale.x.toFixed(2) + '|' + m.side;
+}
+function vcMaterial(key, src) {
+  let m = vcMats.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ map: src.map, normalMap: src.normalMap, roughnessMap: src.roughnessMap, metalnessMap: src.metalnessMap, normalScale: src.normalScale.clone(), side: src.side, vertexColors: true, roughness: 1, metalness: 1 });
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 rm;\nvarying vec2 vRM;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRM = rm;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vRM;')
+        .replace('#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment.replace('float roughnessFactor = roughness;', 'float roughnessFactor = vRM.x;'))
+        .replace('#include <metalnessmap_fragment>', THREE.ShaderChunk.metalnessmap_fragment.replace('float metalnessFactor = metalness;', 'float metalnessFactor = vRM.y;'));
+    };
+    m.customProgramCacheKey = () => 'vc-rm';
+    vcMats.set(key, m);
+  }
+  return m;
+}
+function collapseMaterials(byMat) {
+  const groups = new Map();
+  for (const [mat, list] of byMat) {
+    const k = vcKey(mat);
+    if (k === null) continue;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(mat);
+  }
+  const out = new Map();
+  for (const [mat, list] of byMat) if (vcKey(mat) === null || groups.get(vcKey(mat)).length < 2) out.set(mat, list);
+  for (const [k, mats] of groups) {
+    if (mats.length < 2) continue;
+    const vm = vcMaterial(k, mats[0]);
+    const all = [];
+    for (const mat of mats) {
+      const c = mat.color, r = mat.roughness, mt = mat.metalness;
+      for (const g of byMat.get(mat)) {
+        const n = g.attributes.position.count;
+        const col = new Float32Array(n * 3), rm = new Float32Array(n * 2);
+        for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; rm[i * 2] = r; rm[i * 2 + 1] = mt; }
+        g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+        g.setAttribute('rm', new THREE.Float32BufferAttribute(rm, 2));
+        all.push(g);
+      }
+    }
+    out.set(vm, all);
+  }
+  return out;
+}
+
 // Waffe in der Hand der Figuren: einmal je Waffe pro Material verschmelzen und zwischenspeichern
 // (vorher ~20-40 Einzelteile je Figur -> sehr viele Draw-Calls, und Neuaufbau bei jedem Waffenwechsel)
 const gunCache = new Map();
@@ -83,7 +137,7 @@ function worldGun(key, id, silenced) {
       if (!byMat.has(o.material)) byMat.set(o.material, []);
       byMat.get(o.material).push(gi);
     });
-    c = { parts: [...byMat].map(([mat, list]) => ({ mat, geo: mergeGeometries(list, false) })).filter((q) => q.geo), userData: src.userData };
+    c = { parts: [...collapseMaterials(byMat)].map(([mat, list]) => ({ mat, geo: mergeGeometries(list, false) })).filter((q) => q.geo), userData: src.userData };
     gunCache.set(key, c);
   }
   const g = new THREE.Group();
@@ -144,6 +198,52 @@ function bake(group) {
     group.add(m);
   }
   for (const c of group.children) if (!c.isMesh) bake(c);
+}
+
+// Starre Haut: alle Teile einer Figur pro Material zu EINEM SkinnedMesh verschmelzen. Jede Ecke hängt
+// mit Gewicht 1 am Gelenk (Gruppe), an dem das Teil vorher hing – die vorhandenen Gruppen dienen
+// direkt als Knochen, die Animation bleibt unverändert. Statt ~47 Meshes je Figur nur noch ~1 je Material.
+const BIND_ID = new THREE.Matrix4();
+function skinBake(root, skip) {
+  root.updateMatrixWorld(true);
+  const bones = [], boneIdx = new Map(), byMat = new Map(), remove = [];
+  const visit = (o) => {
+    if (skip.has(o)) return;
+    if (!o.isMesh) { boneIdx.set(o, bones.length); bones.push(o); }
+    for (const c of [...o.children]) visit(c);
+    if (o.isMesh && !o.isSprite) {
+      let b = o.parent; while (b.isMesh) b = b.parent;
+      const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      const gi = g.index ? g.toNonIndexed() : g;
+      const n = gi.attributes.position.count, bi = boneIdx.get(b);
+      const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) { si[i * 4] = bi; sw[i * 4] = 1; }
+      gi.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+      gi.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+      if (!byMat.has(o.material)) byMat.set(o.material, []);
+      byMat.get(o.material).push(gi);
+      remove.push(o);
+    }
+  };
+  visit(root);
+  const merged = collapseMaterials(byMat);
+  for (const r of remove) r.parent.remove(r);
+  const skeleton = new THREE.Skeleton(bones); // Knochen-Inverse aus der aktuellen (Ruhe-)Pose
+  // Großzügige Hülle: deckt auch die liegende Figur ab (Frustum- und Schatten-Culling)
+  const sphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.7);
+  const meshes = [];
+  for (const [mat, list] of merged) {
+    const sm = new THREE.SkinnedMesh(mergeGeometries(list, false), mat);
+    sm.castShadow = true; sm.receiveShadow = !mat.transparent;
+    sm.boundingSphere = sphere;
+    if (mat.transparent) sm.renderOrder = 1;
+    root.add(sm);
+    sm.bind(skeleton, BIND_ID);
+    meshes.push(sm);
+  }
+  return meshes;
 }
 
 const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
@@ -386,8 +486,9 @@ export function createCharacter(team, seed = 0) {
   part(kit, rbox(0.07, 0.12, 0.12, 0.015), M.web(0x1a2638), 0, 0, 0);
   kit.visible = false;
 
-  // Schmelzen für weniger Draw-Calls
-  bake(root);
+  // Schmelzen für weniger Draw-Calls: Körper als starr gehäutetes Mesh je Material, Rucksack/Set getrennt (sichtbar umschaltbar)
+  bake(backpack); bake(kit);
+  skinBake(root, new Set([backpack, kit, gunHolder]));
 
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: TX.muzzleSprite(), color: 0xffd090, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   flash.scale.set(0.35, 0.35, 1); flash.visible = false;
