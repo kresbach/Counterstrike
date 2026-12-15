@@ -2,10 +2,11 @@
 import { Game } from './game.js';
 import { Sound } from './audio.js';
 import { preload } from './textures.js';
+import { createGpuRenderer, gpuAvailable } from './gpu.js';
 
 const $ = (id) => document.getElementById(id);
-const canvas = $('view');
-const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10, map: 'oase', full: 0, fps: 0, res: 0 };
+let canvas = $('view');
+const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10, map: 'oase', full: 0, fps: 0, res: 0, api: 'auto' };
 try { Object.assign(opts, JSON.parse(localStorage.getItem('sandsturm-opts') || '{}')); } catch { /* egal */ }
 
 function bindSeg(id, key, num = false) {
@@ -19,7 +20,8 @@ function bindSeg(id, key, num = false) {
     });
   });
 }
-bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optMap', 'map'); bindSeg('optFull', 'full', true); bindSeg('optFps', 'fps', true); bindSeg('optRes', 'res', true);
+bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optMap', 'map'); bindSeg('optFull', 'full', true); bindSeg('optFps', 'fps', true); bindSeg('optRes', 'res', true); bindSeg('optApi', 'api');
+if (!gpuAvailable()) { const b = document.querySelector('#optApi [data-v="webgpu"]'); if (b) { b.disabled = true; b.title = 'Dieser Browser unterstützt kein WebGPU'; } }
 $('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
 $('optSens').addEventListener('input', (e) => { opts.sens = +e.target.value; $('sensv').textContent = opts.sens.toFixed(2); });
 $('optVol').value = opts.volume;
@@ -56,7 +58,12 @@ async function startGame() {
   load.classList.remove('hidden');
   await new Promise((r) => setTimeout(r, 30));
   try {
-    game = new Game(canvas, opts);
+    // frische Zeichenfläche: ein Canvas kann nur einen Grafikkontext (WebGL oder WebGPU) haben
+    const c2 = canvas.cloneNode(false); canvas.replaceWith(c2); canvas = c2; bindCanvas();
+    const Q = opts.gfx === 'low' || opts.gfx === 'ultra' ? opts.gfx : 'high';
+    const gpu = opts.api === 'webgl' ? null : await createGpuRenderer(canvas, Q, opts.api === 'tsl-gl');
+    game = new Game(canvas, opts, gpu);
+    if (gpu) { $('loadtxt').textContent = 'Shader werden übersetzt …'; await game.prewarmAsync(); }
   } finally { load.classList.add('hidden'); starting = false; }
   window.__game = game;
   game.onRequestLock = requestLock;
@@ -96,7 +103,10 @@ document.addEventListener('pointerlockchange', () => {
   if (locked()) { $('pause').classList.add('hidden'); game.paused = false; }
   else if (!game.hud.buyOpen) { game.paused = true; $('pause').classList.remove('hidden'); clearInput(); }
 });
-canvas.addEventListener('click', () => { if (game && !locked() && !game.hud.buyOpen) requestLock(); });
+function bindCanvas() {
+  canvas.addEventListener('click', () => { if (game && !locked() && !game.hud.buyOpen) requestLock(); });
+  canvas.addEventListener('mousedown', onCanvasDown);
+}
 
 function clearInput() {
   keys.clear();
@@ -162,12 +172,13 @@ addEventListener('keyup', (e) => {
 });
 addEventListener('blur', clearInput);
 
-canvas.addEventListener('mousedown', (e) => {
+bindCanvas();
+function onCanvasDown(e) {
   if (!game || !locked()) return;
   if (!game.player.alive) { if (e.button === 0) game.nextSpec(1); if (e.button === 2) game.nextSpec(-1); return; }
   if (e.button === 0) game.player.input.fire = true;
   if (e.button === 2) game.player.input.alt = true;
-});
+}
 addEventListener('mouseup', (e) => {
   if (!game) return;
   if (e.button === 0) game.player.input.fire = false;

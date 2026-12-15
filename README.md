@@ -34,7 +34,9 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
 - Parallax Occlusion Mapping: Pflaster, Steine, Putz, Holz und Sand mit echter Tiefenwirkung; tiefe Fensterlaibungen
 - Sonnenstrahlen (God Rays) mit Linsenreflexen, exponentieller Dunst für Luftperspektive, tiefer stehende Sonne für längere Schatten
 - Gut sichtbare Leuchtspuren
-- Grafikstufen: Schnell / Schön / Ultra, dazu dynamische Auflösung bei niedriger Bildrate (nicht auf Ultra), kontrastadaptives Nachschärfen
+- Grafikstufen: Schnell / Schön / Ultra, dazu dynamische Auflösung bei niedriger Bildrate, kontrastadaptives Nachschärfen
+- Auflösung im Startmenü wählbar: Auto (passt sich der Bildrate an) oder fest 100 % / 75 % / 50 %
+- Renderer: WebGPU (Standard, wenn der Browser es kann) mit Node-Shadern (TSL) für Himmel, Verwitterung, Parallax, Sonnenstrahlen, Glühen, FXAA und Farbkorrektur; WebGL als Rückfallebene oder im Menü erzwingbar
 - Ruckelfrei: Shader werden vorab übersetzt, Lichter nie umgeschaltet (keine Neukompilierung), Ego-Waffen zwischengespeichert, Schutz gegen ungültige Pixel (keine schwarzen Balken)
 
 ## Steuerung
@@ -52,7 +54,7 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
 
 ```bash
 npm install
-npm run build   # erzeugt dist/game.js
+npm run build   # erzeugt dist/game.js (tools/build.mjs: three, three/webgpu und three/tsl aus einer gemeinsamen Quelle)
 npm run dev     # baut bei Änderungen neu
 ```
 

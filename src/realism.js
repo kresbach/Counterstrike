@@ -2,6 +2,7 @@
 // und Farbkorrektur als Nachbearbeitung (Kontrast, Split-Toning, Vignette, Filmkorn).
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { weatherNodes } from './gpu.js';
 
 const NOISE = `
 varying vec3 vWPos;
@@ -147,6 +148,8 @@ export function weather(mat, kind = 'generic', pom = null) {
     sh.fragmentShader = fs;
   };
   mat.customProgramCacheKey = () => 'weather-' + kind + (usePom ? '-pom' : '');
+  // dieselbe Verwitterung als Node-Shader für den WebGPU-Renderer (von WebGL ignoriert)
+  weatherNodes(mat, kind, usePom ? pom : null);
   mat.needsUpdate = true;
   return mat;
 }

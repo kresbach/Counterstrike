@@ -13,6 +13,7 @@ import { ViewModel, buildGun } from './guns.js';
 import { createSky, makeEnvironment, createLights, createComposer, createDust, SUN_DIR } from './env.js';
 import { setAnisotropy } from './textures.js';
 import { setRealismQuality } from './realism.js';
+import { createGpuPost } from './gpu.js';
 import { buildWorld } from './world.js';
 import { Effects } from './effects.js';
 import { HUD } from './hud.js';
@@ -22,14 +23,15 @@ const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpQ = new THREE.Q
 const HIT_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 };
 
 export class Game {
-  constructor(canvas, opts) {
+  constructor(canvas, opts, gpuRenderer = null) {
     this.opts = opts;
     loadMap(opts.map || 'oase');
     if (opts.freeze != null) ROUND.freeze = Math.max(1, Math.min(30, +opts.freeze || 10));
     this.canvas = canvas;
     this.now = 0;
     const Q = this.quality = opts.gfx === 'low' || opts.gfx === 'ultra' ? opts.gfx : 'high';
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Q === 'low', powerPreference: 'high-performance', stencil: false });
+    this.gpu = !!gpuRenderer;
+    this.renderer = gpuRenderer || new THREE.WebGLRenderer({ canvas, antialias: Q === 'low', powerPreference: 'high-performance', stencil: false });
     this.basePR = Math.min(devicePixelRatio, Q === 'ultra' ? 2 : Q === 'high' ? 1.25 : 1);
     // feste Renderauflösung (Menü) oder automatisch an die Bildrate angepasst
     this.fixedRes = [1, 0.75, 0.5].includes(+opts.res) ? +opts.res : 0;
@@ -42,14 +44,14 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = Q !== 'high';
     this.renderer.autoClear = false;
-    setAnisotropy(Q === 'low' ? 2 : Math.min(16, this.renderer.capabilities.getMaxAnisotropy()));
+    setAnisotropy(Q === 'low' ? 2 : Math.min(16, this.gpu ? this.renderer.getMaxAnisotropy() : this.renderer.capabilities.getMaxAnisotropy()));
     setRealismQuality(Q);
     this.scene = new THREE.Scene();
     // exponentieller Dunst: entfernte Gebäude verblassen natürlich (Luftperspektive)
     this.scene.fog = new THREE.FogExp2(...(MAP.fog || [0xd6cab4, 0.0026]));
     this.camera = new THREE.PerspectiveCamera(74, 1, 0.05, 1500);
     this.baseFov = 74;
-    this.sky = createSky();
+    this.sky = createSky(this.gpu);
     this.scene.add(this.sky);
     this.scene.environment = makeEnvironment(this.renderer);
     this.scene.environmentIntensity = 0.55;
@@ -61,7 +63,8 @@ export class Game {
     this.effects.camPos = this.camera.position;
     this.viewmodel = new ViewModel();
     this.viewmodel.setEnvironment(this.scene.environment);
-    this.post = Q === 'low' ? null : createComposer(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q, this.sky);
+    if (this.gpu && Q === 'high') this.lights.sun.shadow.autoUpdate = false;
+    this.post = Q === 'low' || this.gpu ? null : createComposer(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q, this.sky);
     this.hud = new HUD(this);
     this.entities = [];
     this.drops = [];
@@ -83,8 +86,15 @@ export class Game {
     this.aimedEntity = null;
     this.paused = false; this.over = false;
     this.setupTeams();
+    // WebGPU: Nachbearbeitung erst nach dem Aufbau aller Figuren anlegen
+    if (this.gpu && Q !== 'low') {
+      this.post = createGpuPost(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q, SUN_DIR);
+      // Durchgänge in Zwischenpuffer müssen Farbe und Tiefe selbst löschen; Ego-Waffe vor transparentem Grund
+      this.renderer.autoClear = true;
+      this.renderer.setClearColor(0x000000, 0);
+    }
     this.resize();
-    this.prewarm();
+    if (!this.gpu) this.prewarm();
     addEventListener('resize', () => this.resize());
   }
 
@@ -135,6 +145,19 @@ export class Game {
     } catch (err) { console.warn(err); }
     for (const o of hidden) o.visible = false;
     this.renderer.compile(this.viewmodel.scene, this.viewmodel.camera);
+  }
+
+  // WebGPU: Shader vorab übersetzen (einmal alles zeichnen, auch sonst Verstecktes)
+  async prewarmAsync() {
+    const hidden = [];
+    this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    try {
+      // (compileAsync von three r170 scheitert an transparenten Objekten: stattdessen einmal zeichnen)
+      if (this.post) this.post.render(true);
+      else { this.renderer.render(this.scene, this.camera); this.renderer.render(this.viewmodel.scene, this.viewmodel.camera); }
+      await new Promise((r) => requestAnimationFrame(r));
+    } catch (err) { console.warn(err); }
+    for (const o of hidden) o.visible = false;
   }
 
   resize() {
@@ -1149,9 +1172,14 @@ export class Game {
       this.viewmodel.update(dt, v, this.now, this.mouseDX, this.mouseDY);
     }
     // Schatten auf „Schön“ nur jedes zweite Bild neu berechnen
-    if (this.quality === 'high') this.renderer.shadowMap.needsUpdate = this.frameNo % 2 === 0;
+    if (this.quality === 'high') {
+      if (this.gpu) { if (this.frameNo % 2 === 0) this.lights.sun.shadow.needsUpdate = true; }
+      else this.renderer.shadowMap.needsUpdate = this.frameNo % 2 === 0;
+    }
     this.adaptResolution(dt);
-    if (this.post) {
+    if (this.post && this.post.gpu) {
+      this.post.render(showVm);
+    } else if (this.post) {
       this.post.vm.enabled = showVm;
       this.post.grade.uniforms.time.value = this.now;
       this.post.composer.render(dt);

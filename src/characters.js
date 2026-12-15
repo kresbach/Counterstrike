@@ -1,6 +1,7 @@
 // Realistischere Spielfiguren mit Gelenkskelett, IK-Armen/-Beinen und Ausrüstung.
 // Körper aus Drehkörpern mit elliptischem Querschnitt (organische Form), Stoffe mit Glanzschicht.
 import * as THREE from 'three';
+import { vcNodes } from './gpu.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import * as TX from './textures.js';
@@ -88,6 +89,7 @@ function vcMaterial(key, src) {
         .replace('#include <metalnessmap_fragment>', THREE.ShaderChunk.metalnessmap_fragment.replace('float metalnessFactor = metalness;', 'float metalnessFactor = vRM.y;'));
     };
     m.customProgramCacheKey = () => 'vc-rm';
+    vcNodes(m);
     vcMats.set(key, m);
   }
   return m;

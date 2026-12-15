@@ -7,6 +7,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { createGradePass, SunPass } from './realism.js';
+import { skyNodeMaterial } from './gpu.js';
+import { uniform } from 'three/tsl';
 
 // etwas tiefer stehende Sonne: längere Schatten, mehr Plastizität
 export const SUN_DIR = new THREE.Vector3(0.62, 0.57, 0.38).normalize();
@@ -41,11 +43,18 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
-export function createSky() {
-  const mat = new THREE.ShaderMaterial({
-    vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { sunDir: { value: SUN_DIR.clone() }, time: { value: 0 } },
-  });
+export function createSky(gpu = false) {
+  let mat;
+  if (gpu) {
+    const time = uniform(0);
+    mat = skyNodeMaterial(SUN_DIR.clone(), time);
+    mat.uniforms = { time };
+  } else {
+    mat = new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { sunDir: { value: SUN_DIR.clone() }, time: { value: 0 } },
+    });
+  }
   const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 48, 24), mat);
   sky.frustumCulled = false;
   sky.renderOrder = -10;
@@ -55,7 +64,7 @@ export function createSky() {
 export function makeEnvironment(renderer) {
   const pm = renderer.isWebGPURenderer ? new THREE.PMREMGenerator(renderer) : new THREE.WebGLPMREMGenerator(renderer);
   const s = new THREE.Scene();
-  s.add(createSky());
+  s.add(createSky(!!renderer.isWebGPURenderer));
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshBasicMaterial({ color: 0xb99a70 }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -2;
   s.add(ground);
