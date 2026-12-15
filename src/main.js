@@ -141,6 +141,7 @@ addEventListener('keydown', (e) => {
   applyKeys();
   const p = game.player;
   if (e.repeat) return;
+  if (!p.alive && e.code === 'Space') { game.specThird = !game.specThird; return; }
   switch (e.code) {
     case 'Digit1': p.select('primary'); break;
     case 'Digit2': p.select('secondary'); break;
@@ -163,7 +164,7 @@ addEventListener('blur', clearInput);
 
 canvas.addEventListener('mousedown', (e) => {
   if (!game || !locked()) return;
-  if (!game.player.alive) { if (e.button === 0) game.nextSpec(); return; }
+  if (!game.player.alive) { if (e.button === 0) game.nextSpec(1); if (e.button === 2) game.nextSpec(-1); return; }
   if (e.button === 0) game.player.input.fire = true;
   if (e.button === 2) game.player.input.alt = true;
 });

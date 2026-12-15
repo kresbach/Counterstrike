@@ -2,12 +2,13 @@
 import * as THREE from 'three';
 import { CELL, ROUND, MONEY, BOT_NAMES, PLAYER_R, U, GRAVITY } from './config.js';
 import {
-  raycastWorld, lineOfSight, pointInSolid, SITES, siteAt, SPAWNS, inBuyZone, T_ROUTES, CT_HOLDS, cellH, heightAtWorld, loadMap, MAP,
+  raycastWorld, lineOfSight, roofAt, ROOF_H, pointInSolid, SITES, siteAt, SPAWNS, inBuyZone, T_ROUTES, CT_HOLDS, cellH, heightAtWorld, loadMap, MAP,
 } from './map.js';
 import { WEAPONS, EQUIP, newGun } from './weapons.js';
 import { Entity } from './entity.js';
 import { BotBrain } from './bot.js';
 import { createCharacter } from './characters.js';
+import { Tactics } from './tactics.js';
 import { ViewModel, buildGun } from './guns.js';
 import { createSky, makeEnvironment, createLights, createComposer, createDust, SUN_DIR } from './env.js';
 import { setAnisotropy } from './textures.js';
@@ -62,6 +63,7 @@ export class Game {
     this.drops = [];
     this.grenades = [];
     this.smokes = [];
+    this.tactics = new Tactics(this);
     this.spotted = new Map();
     this.score = { T: 0, CT: 0 };
     this.lossStreak = { T: 0, CT: 0 };
@@ -143,9 +145,9 @@ export class Game {
       this.makeModel(e);
     }
   }
-  makeModel(e) {
+  makeModel(e, seed) {
     if (e.model) e.model.dispose();
-    e.model = createCharacter(e.team, this.entities.indexOf(e) + (e.team === 'T' ? 0 : 1));
+    e.model = createCharacter(e.team, seed ?? this.entities.indexOf(e) + (e.team === 'T' ? 0 : 1));
     this.scene.add(e.model.root);
   }
 
@@ -178,7 +180,7 @@ export class Game {
       e.yaw = e.team === 'T' ? 0 : Math.PI; e.pitch = 0; e.punchP = e.punchY = 0;
       e.cur = e.bestSlot(); e.switchEnd = 0;
       e.frozen = true;
-      e.model.root.visible = true; e.model.deathT = 0;
+      e.model.root.visible = true; e.model.deathT = 0; e.model.clearHits();
       e.input.fire = e.input.alt = e.input.use = false;
     }
     // Bombe an einen zufälligen Terroristen
@@ -201,10 +203,16 @@ export class Game {
     const routes = T_ROUTES[site];
     const split = Math.random() < 0.35;
     const ts = this.entities.filter((e) => e.isBot && e.team === 'T');
+    this.tactics.reset();
+    const used = [];
     ts.forEach((e, i) => {
-      const r = split && i % 2 ? routes[1] : routes[split ? 0 : Math.random() < 0.65 ? 0 : 1];
-      e.brain.plan({ site, waypoints: r.map((p) => ({ ...p })), startDelay: this.now + ROUND.freeze + Math.random() * 2.5 });
+      const ri = split && i % 2 ? 1 : split ? 0 : Math.random() < 0.65 ? 0 : 1;
+      const r = routes[ri];
+      used.push(ri);
+      // vorletzter Wegpunkt = Sammelpunkt vor dem Platz
+      e.brain.plan({ site, waypoints: r.map((p, k) => ({ ...p, stage: r.length >= 3 && k === r.length - 2 })), startDelay: this.now + ROUND.freeze + Math.random() * 2.5 });
     });
+    this.tactics.planT(site, used.length ? used : [0]);
     // Antiterror: verteilen
     const cts = this.entities.filter((e) => e.isBot && e.team === 'CT');
     const order = ['A', 'B', 'A', 'B', 'MID', 'A', 'B'];
@@ -368,7 +376,7 @@ export class Game {
     if (!e.primary && e.money >= 650 && Math.random() < 0.35 && e.secondary && e.secondary.id !== 'deagle') this.buy(e, 'deagle');
     if (e.money >= 300 && Math.random() < 0.6) this.buy(e, 'he');
     if (e.money >= 200 && Math.random() < 0.4) this.buy(e, 'flash');
-    if (e.money >= 300 && Math.random() < 0.25) this.buy(e, 'smoke');
+    if (e.money >= 300 && Math.random() < (T ? 0.65 : 0.4)) this.buy(e, 'smoke');
     if (!T && e.money >= 200 && Math.random() < 0.6) this.buy(e, 'kit');
     e.select(e.bestSlot(), true);
   }
@@ -413,6 +421,7 @@ export class Game {
     let damage = dmg;
     let pens = def.penetrate || 0;
     let travelled = 0;
+    let wallHit = false;
     const muzzle = shooter.eye(new THREE.Vector3()).addScaledVector(dir, 0.6).add(new THREE.Vector3(Math.cos(shooter.yaw) * 0.12, -0.12, -Math.sin(shooter.yaw) * 0.12));
     for (let iter = 0; iter < 4; iter++) {
       const wh = raycastWorld(o.x, o.y, o.z, dir.x, dir.y, dir.z, remaining);
@@ -431,7 +440,9 @@ export class Game {
         if (showTracer) this.effects.tracer(muzzle, hitPos);
         const dist = travelled + bt;
         const dmgF = damage * Math.pow(def.range, dist / (500 * U));
+        this._wallbang = wallHit;
         this.damage(best, dmgF * HIT_MULT[bestHit.group], shooter, def, bestHit.group, dir, hitPos);
+        this._wallbang = false;
         // Durchschuss durch Körper mit Restschaden
         if (pens > 0 && (def.type === 'sniper' || def.penetrate > 1)) { o = hitPos.addScaledVector(dir, 0.6); remaining -= bt + 0.6; travelled += bt + 0.6; damage *= 0.5; pens--; continue; }
         return;
@@ -451,7 +462,7 @@ export class Game {
         while (thick < 2.6 && pointInSolid(p.x, p.y, p.z)) { p.addScaledVector(dir, 0.05); thick += 0.05; }
         if (thick < 2.6) {
           this.effects.impact(p.x, p.y, p.z, dir.x, dir.y, dir.z, 0x8a6a40, 'wood');
-          o = p; remaining -= wh.dist + thick; travelled += wh.dist + thick;
+          o = p; remaining -= wh.dist + thick; travelled += wh.dist + thick; wallHit = true;
           damage *= thick > 1 ? 0.35 : 0.6; pens--;
           continue;
         }
@@ -502,7 +513,7 @@ export class Game {
     if (group !== 'none') { v.vel.x *= 0.5; v.vel.z *= 0.5; }
     if (hitPos && group !== 'none') {
       this.effects.blood(hitPos.x, hitPos.y, hitPos.z, dir, group === 'head');
-      if (v.model) v.model.hit();
+      if (v.model) v.model.hit(hitPos);
       if (this.isNear(hitPos, 30) || att === this.player) Sound.hit(att === this.player ? null : hitPos, group === 'head', v.helmet);
     }
     if (v === this.player) {
@@ -527,7 +538,7 @@ export class Game {
       if (att.team === v.team) { att.kills--; this.addMoney(att, MONEY.teamkill); }
       else { att.kills++; this.addMoney(att, def.reward ?? MONEY.kill); }
     }
-    this.hud.kill(att, v, def ? def.name : 'Welt', hs);
+    this.hud.kill(att, v, def, hs, this._wallbang);
     // Waffen fallen lassen
     const gun = v.primary || v.secondary;
     if (gun) this.dropGun(v, gun, false);
@@ -660,43 +671,90 @@ export class Game {
   // ================= Granaten =================
   throwGrenade(e, type, strong) {
     const eye = e.eye(new THREE.Vector3());
-    const yaw = e.yaw, pitch = e.pitch + 0.1;
-    const dir = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
-    const speed = strong ? 18 : 8;
     const mesh = buildGun(type, { world: true });
     mesh.scale.setScalar(1.15);
-    const g = { type, pos: eye.clone().addScaledVector(dir, 0.4), vel: dir.multiplyScalar(speed).add(e.vel.clone().multiplyScalar(0.8)), mesh, thrower: e, t: 0, fuse: type === 'smoke' ? 1.8 : 1.6, done: false, still: 0 };
-    if (pointInSolid(g.pos.x, g.pos.y, g.pos.z)) g.pos.copy(eye);
+    const g = this.grenadeStart(eye, e.yaw, e.pitch, strong, type, e.vel);
+    g.mesh = mesh; g.thrower = e;
     mesh.position.copy(g.pos);
     this.scene.add(mesh);
     this.grenades.push(g);
     this.emitNoise(e, 8);
   }
-  updateGrenades(dt) {
+  // Ein Physikschritt einer Granate (auch für die Wurfvorhersage der Bots)
+  stepGrenade(g, dt, sound) {
     const gGrav = GRAVITY * 0.55;
+    g.t += dt;
+    const steps = 4, sdt = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      g.vel.y -= gGrav * sdt;
+      const np = g.pos.clone().addScaledVector(g.vel, sdt);
+      let bounced = false;
+      if (pointInSolid(np.x, g.pos.y, g.pos.z) && g.pos.y > 0.02) { g.vel.x *= -0.45; np.x = g.pos.x; bounced = true; }
+      if (pointInSolid(np.x, g.pos.y, np.z) && g.pos.y > 0.02) { g.vel.z *= -0.45; np.z = g.pos.z; bounced = true; }
+      const floor = Math.max(0, cellH(Math.floor(np.x / CELL), Math.floor(np.z / CELL)));
+      if (np.y < floor + 0.05 && floor <= g.pos.y + 0.01) {
+        np.y = floor + 0.05;
+        if (g.vel.y < -1.5) bounced = true;
+        g.vel.y = Math.abs(g.vel.y) * 0.35; g.vel.x *= 0.65; g.vel.z *= 0.65;
+        if (Math.abs(g.vel.y) < 0.6) g.vel.y = 0;
+      } else if (np.y < 0.05) { np.y = 0.05; g.vel.y = 0; }
+      if (sound && bounced && this.isNear(np, 25)) Sound.bounce(np);
+      g.pos.copy(np);
+    }
+    const slow = g.vel.length() < 0.4;
+    return (g.type !== 'smoke' && g.t >= g.fuse) || (g.type === 'smoke' && g.t >= g.fuse && slow) || g.t > 6;
+  }
+  grenadeStart(eye, yaw, pitch0, strong, type, evel) {
+    const pitch = pitch0 + 0.1;
+    const dir = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    const speed = strong ? 18 : 8;
+    const g = { type, pos: eye.clone().addScaledVector(dir, 0.4), vel: dir.multiplyScalar(speed).add(evel.clone().multiplyScalar(0.8)), t: 0, fuse: type === 'smoke' ? 1.8 : 1.6, done: false, still: 0 };
+    if (pointInSolid(g.pos.x, g.pos.y, g.pos.z)) g.pos.copy(eye);
+    return g;
+  }
+  // Wo landet/zündet eine Granate bei diesem Wurf? (gleiche Physik wie im Spiel)
+  predictGrenade(eye, yaw, pitch, type, evel = new THREE.Vector3()) {
+    const g = this.grenadeStart(eye, yaw, pitch, true, type, evel);
+    for (let i = 0; i < 60 * 7; i++) if (this.stepGrenade(g, 1 / 60, false)) break;
+    return g.pos;
+  }
+  // Besten Wurfwinkel (stehend) für ein Ziel suchen: { yaw, pitch, err }
+  planThrow(e, target, type) {
+    const eye = e.eye(new THREE.Vector3());
+    const yaw0 = Math.atan2(-(target.x - eye.x), -(target.z - eye.z));
+    let best = null;
+    for (const dy of [0, -0.06, 0.06]) for (let pitch = -0.3; pitch <= 1.2; pitch += 0.05) {
+      const p = this.predictGrenade(eye, yaw0 + dy, pitch, type);
+      const err = type === 'flash' ? Math.hypot(p.x - target.x, p.z - target.z) * 0.6 + Math.abs(p.y - 2.2) : Math.hypot(p.x - target.x, p.z - target.z);
+      if (!best || err < best.err) best = { yaw: yaw0 + dy, pitch, err, land: p };
+      if (best.err < 0.8 && dy === 0) break;
+    }
+    return best;
+  }
+  // Bots, die eine Blendgranate kommen sehen, drehen sich (je nach Können) weg
+  dodgeFlash(g) {
+    for (const e of this.entities) {
+      if (!e.isBot || !e.alive || !e.brain) continue;
+      const eye = e.eye(new THREE.Vector3());
+      const d = eye.distanceTo(g.pos);
+      if (d > 30) continue;
+      const to = g.pos.clone().sub(eye).normalize();
+      if (e.viewDir(new THREE.Vector3()).dot(to) < 0.3) continue;
+      if (!lineOfSight(eye, g.pos)) continue;
+      const B = e.brain;
+      if (Math.random() > B.sk.hear * (e.team === g.thrower.team ? 1 : 0.85)) continue;
+      B.lookAt = eye.clone().addScaledVector(to, -10).setY(eye.y);
+      B.lookUntil = this.now + 1.6;
+      B.dodgeUntil = this.now + 1.2;
+    }
+  }
+  updateGrenades(dt) {
     for (const g of [...this.grenades]) {
-      g.t += dt;
-      const steps = 4, sdt = dt / steps;
-      for (let i = 0; i < steps; i++) {
-        g.vel.y -= gGrav * sdt;
-        const np = g.pos.clone().addScaledVector(g.vel, sdt);
-        let bounced = false;
-        if (pointInSolid(np.x, g.pos.y, g.pos.z) && g.pos.y > 0.02) { g.vel.x *= -0.45; np.x = g.pos.x; bounced = true; }
-        if (pointInSolid(np.x, g.pos.y, np.z) && g.pos.y > 0.02) { g.vel.z *= -0.45; np.z = g.pos.z; bounced = true; }
-        const floor = Math.max(0, cellH(Math.floor(np.x / CELL), Math.floor(np.z / CELL)));
-        if (np.y < floor + 0.05 && floor <= g.pos.y + 0.01) {
-          np.y = floor + 0.05;
-          if (g.vel.y < -1.5) bounced = true;
-          g.vel.y = Math.abs(g.vel.y) * 0.35; g.vel.x *= 0.65; g.vel.z *= 0.65;
-          if (Math.abs(g.vel.y) < 0.6) g.vel.y = 0;
-        } else if (np.y < 0.05) { np.y = 0.05; g.vel.y = 0; }
-        if (bounced && this.isNear(np, 25)) Sound.bounce(np);
-        g.pos.copy(np);
-      }
+      const done = this.stepGrenade(g, dt, true);
+      if (g.type === 'flash' && !g.warned && g.t > 0.75) { g.warned = true; this.dodgeFlash(g); }
       g.mesh.position.copy(g.pos);
       g.mesh.rotation.x += dt * 8 * Math.min(1, g.vel.length() / 5);
-      const slow = g.vel.length() < 0.4;
-      if ((g.type !== 'smoke' && g.t >= g.fuse) || (g.type === 'smoke' && g.t >= g.fuse && slow) || g.t > 6) this.detonate(g);
+      if (done) this.detonate(g);
     }
   }
   detonate(g) {
@@ -786,9 +844,30 @@ export class Game {
       if (!silenced) { e.model.fire(); this.effects.muzzle(e.model.muzzleWorld(new THREE.Vector3())); }
     }
     if (e === this.player || (this.viewEntity() === e)) { Sound.shot(def.snd, null, silenced); if (e !== this.player) this.viewmodel.fire(); }
-    else Sound.shot(def.snd, e.eye(new THREE.Vector3()), silenced);
+    else {
+      const ep = e.eye(new THREE.Vector3());
+      const lp = this.camera.position;
+      const occl = ep.distanceToSquared(lp) < 3600 * 4 && !lineOfSight(lp, ep);
+      Sound.shot(def.snd, ep, silenced, occl);
+    }
     if (!silenced) this.emitNoise(e, 45);
     else this.emitNoise(e, 8);
+  }
+
+  // Hall-Umgebung am Hörer: unter Dach = innen, viele nahe Wände = Gasse, sonst offen
+  updateAudioEnv(p) {
+    let sum = 0;
+    const N = 8, MAX = 30;
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2 + 0.2;
+      const h = raycastWorld(p.x, p.y, p.z, Math.cos(a), 0.08, Math.sin(a), MAX);
+      sum += h && !h.sky ? h.dist : MAX;
+    }
+    const avg = sum / N;
+    const cx = Math.floor(p.x / CELL), cz = Math.floor(p.z / CELL);
+    const indoor = roofAt(cx, cz) && p.y < ROOF_H;
+    const n = Math.max(0, Math.min(1, (16 - avg) / 10));
+    Sound.setEnv(indoor ? { indoor: 0.75, narrow: 0.25, open: 0 } : { open: 1 - n, narrow: n, indoor: 0 });
   }
 
   onPlayerWeaponChanged(msg) {
@@ -891,13 +970,16 @@ export class Game {
     if (!this.specTarget || !this.specTarget.alive) this.nextSpec();
     return this.specTarget;
   }
-  nextSpec() {
+  nextSpec(step = 1) {
     const mates = this.entities.filter((e) => e.alive && e !== this.player && e.team === this.player.team);
     const pool = mates.length ? mates : this.entities.filter((e) => e.alive && e !== this.player);
     if (!pool.length) { this.specTarget = null; return; }
-    this.specIdx = (this.specIdx + 1) % pool.length;
+    const cur = pool.indexOf(this.specTarget);
+    this.specIdx = ((cur < 0 ? this.specIdx : cur) + step + pool.length) % pool.length;
     this.specTarget = pool[this.specIdx];
   }
+  // Zuschauer: Verfolgerkamera (Leertaste) statt Ego-Sicht
+  thirdPerson() { return !this.player.alive && this.specThird && !!this.specTarget && this.viewEntity() === this.specTarget; }
 
   locationName(p) {
     const cx = p.x / CELL, cz = p.z / CELL;
@@ -932,6 +1014,7 @@ export class Game {
     for (const e of this.entities) e.update(dt);
     this.resolveCollisions();
     this.updateBomb(dt);
+    this.tactics.update();
     this.updateGrenades(dt);
     this.updateDrops(dt);
     this.effects.update(dt);
@@ -978,6 +1061,16 @@ export class Game {
       cam.position.copy(eye);
       cam.rotation.order = 'YXZ';
       cam.rotation.set(v.pitch + v.punchP, v.yaw + v.punchY, 0);
+      if (this.thirdPerson()) {
+        // hinter und leicht über die Figur, nicht durch Wände
+        const pitch = Math.max(-0.6, Math.min(0.5, v.pitch)) - 0.18;
+        const back = new THREE.Vector3(Math.sin(v.yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(v.yaw) * Math.cos(pitch));
+        const from = eye.clone().add(new THREE.Vector3(0, 0.25, 0));
+        const h = raycastWorld(from.x, from.y, from.z, back.x, back.y, back.z, 3.2);
+        const dist = h ? Math.max(0.4, h.dist - 0.3) : 3.2;
+        cam.position.copy(from).addScaledVector(back, dist);
+        cam.rotation.set(pitch, v.yaw, 0);
+      }
       const def = v.curDef();
       if (v.zoom && def.zoom) fov = def.zoom[v.zoom - 1] * (this.baseFov / 90);
     } else {
@@ -1005,7 +1098,7 @@ export class Game {
       const sh = d2 < 484;
       if (e.model.shadowOn !== sh) { e.model.shadowOn = sh; e.model.root.traverse((o) => { if (o.isMesh) o.castShadow = sh; }); }
       if (!far || (this.frameNo + e.id) % 2 === 0) e.model.update(e, far ? dt * 2 : dt, this.now);
-      e.model.root.visible = e !== v;
+      e.model.root.visible = e !== v || this.thirdPerson();
     }
     this.frameNo = (this.frameNo || 0) + 1;
     this.lights.follow(cam.position);
@@ -1017,7 +1110,8 @@ export class Game {
     if (this.bomb.state === 'planted') this.bombLight.position.copy(this.bombMesh.position).y += 0.3;
     this.hud.update(this.hudDt || dt); this.hudDt = 0;
     Sound.setListener(cam.position.x, cam.position.y, cam.position.z, v ? v.yaw : 0);
-    const showVm = !!(v && !(v.zoom && v.curDef().type === 'sniper'));
+    if (this.now > (this.audioEnvAt || 0)) { this.audioEnvAt = this.now + 0.4; this.updateAudioEnv(cam.position); }
+    const showVm = !!(v && !this.thirdPerson() && !(v.zoom && v.curDef().type === 'sniper'));
     if (showVm) {
       // Licht der Ego-Waffe an die Welt anpassen: Sonnenrichtung relativ zur Kamera, Schatten von Wänden/Dächern
       const eye = v.eye(tmpA);

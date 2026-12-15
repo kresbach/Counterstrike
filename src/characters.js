@@ -55,12 +55,16 @@ const VARIANTS = {
     { top: () => M.camo('desert'), pants: () => M.camo('desert'), rig: 0x6b5f45, head: 'shemagh', boots: 0x8a7050, gloves: 0x5a4a35, skin: 0x9a6a4a },
     { top: () => M.fab(0x55565a), pants: () => M.fab(0x4b4d36), rig: 0x7a6a50, head: 'face', hat: 'cap', hatCol: 0x4a4a36, beard: 0x2a1d14, boots: 0x6a5238, gloves: 0x2a2620, skin: 0xa87a58 },
     { top: () => M.fab(0x9a8a68), pants: () => M.camo('wood'), rig: 0x3c4030, head: 'balaclava', headCol: 0x3c4030, shades: true, boots: 0x4a3a2a, gloves: 0x1d1d1d, skin: 0xb08060, sleeves: 'rolled' },
+    { top: () => M.fab(0x2f3430), pants: () => M.fab(0x26282a), rig: 0x2a2a2a, head: 'face', hat: 'beanie', hatCol: 0x6a2a22, boots: 0x1d1a18, gloves: 0x1d1d1d, skin: 0x8a5a3a, sleeves: 'rolled' },
+    { top: () => M.camo('wood'), pants: () => M.fab(0x4b4d36), rig: 0x5a5040, head: 'shemagh', shades: true, boots: 0x5a4632, gloves: 0x2a2620, skin: 0xb08060 },
   ],
   CT: [
     { top: () => M.fab(0x2e3d55), pants: () => M.fab(0x2e3d55), vest: 0x1e242c, helmet: 0x232b36, eyes: 'goggles', boots: 0x141414, gloves: 0x181818, skin: 0xd0a080 },
     { top: () => M.fab(0x2a2d33), pants: () => M.fab(0x2a2d33), vest: 0x1a1d22, helmet: 0x1d2126, eyes: 'visor', boots: 0x141414, gloves: 0x181818, skin: 0xc49272 },
     { top: () => M.camo('urban'), pants: () => M.camo('urban'), vest: 0x1d232b, helmet: 0x2a313a, eyes: 'glasses', boots: 0x141414, gloves: 0x1c1c1c, skin: 0xd8b090 },
     { top: () => M.fab(0x4a5040), pants: () => M.fab(0x4a5040), vest: 0x3d4436, helmet: 0x4a5040, eyes: 'goggles', boots: 0x2a2620, gloves: 0x2a2a24, skin: 0xc89a78 },
+    { top: () => M.camo('desert'), pants: () => M.camo('desert'), vest: 0x7a6a4c, helmet: 0x7a6a4c, eyes: 'glasses', head: 'face', beard: 0x3a2a1a, boots: 0x5a4632, gloves: 0x3a3226, skin: 0xb88a68 },
+    { top: () => M.fab(0x34404c), pants: () => M.fab(0x2a2f36), vest: 0x22282e, helmet: 0x1c2228, eyes: 'goggles', head: 'face', boots: 0x141414, gloves: 0x181818, skin: 0x7a5038 },
   ],
 };
 
@@ -204,6 +208,10 @@ function bake(group) {
 // mit Gewicht 1 am Gelenk (Gruppe), an dem das Teil vorher hing – die vorhandenen Gruppen dienen
 // direkt als Knochen, die Animation bleibt unverändert. Statt ~47 Meshes je Figur nur noch ~1 je Material.
 const BIND_ID = new THREE.Matrix4();
+// Blutflecken auf der Kleidung (geteilte Geometrie/Material)
+const HIT_GEO = new THREE.SphereGeometry(0.045, 8, 6).scale(1, 1, 0.4);
+const HIT_MAT = new THREE.MeshStandardMaterial({ color: 0x4c0a07, roughness: 0.3, metalness: 0 });
+const _hv = new THREE.Vector3();
 function skinBake(root, skip) {
   root.updateMatrixWorld(true);
   const bones = [], boneIdx = new Map(), byMat = new Map(), remove = [];
@@ -290,8 +298,15 @@ function buildFace(head, V, skin) {
     part(head, rbox(0.034, 0.008, 0.012, 0.003), M.hair(V.beard || 0x2a2018), s * 0.034, 0.136, -0.088, 0, 0, -s * 0.12);
     part(head, sph(0.022, 10, 8), skin, s * 0.093, 0.105, 0.012, 0, 0, 0, 0.45, 1, 0.8); // Ohren
   }
-  // Mund
+  // Lider, Wangenknochen, Kinn
+  for (const s of [-1, 1]) {
+    part(head, new THREE.SphereGeometry(0.0138, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.42), skin, s * 0.033, 0.119, -0.083, -0.35, 0, 0, 1, 0.8, 0.7);
+    part(head, sph(0.03, 10, 8), skin, s * 0.05, 0.088, -0.066, 0, 0, 0, 1, 0.7, 0.75);
+  }
+  part(head, sph(0.026, 10, 8), skin, 0, 0.022, -0.078, 0, 0, 0, 1.25, 0.85, 0.85);
+  // Mund (Ober- und Unterlippe)
   part(head, rbox(0.035, 0.008, 0.01, 0.004), M.lip(0x7a4a3a), 0, 0.045, -0.096);
+  part(head, rbox(0.03, 0.009, 0.011, 0.004), M.lip(0x6a3e32), 0, 0.037, -0.094);
   // Vollbart
   if (V.beard) {
     const bm = M.hair(V.beard);
@@ -428,6 +443,7 @@ export function createCharacter(team, seed = 0) {
     part(head, rbox(0.11, 0.008, 0.008, 0.003), M.metal(), 0, 0.128, -0.127);
   }
   if (team === 'CT') {
+    const ez = V.head === 'face' ? 0.02 : 0; // Brille sitzt bei Gesicht näher am Kopf
     const hm = M.helmet(V.helmet);
     part(head, new THREE.SphereGeometry(0.138, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), hm, 0, 0.135, 0.01, 0, 0, 0, 1, 0.92, 1.1);
     part(head, new THREE.TorusGeometry(0.137, 0.008, 6, 30), hm, 0, 0.13, 0.01, Math.PI / 2, 0, 0, 1, 1.1, 1);
@@ -440,13 +456,13 @@ export function createCharacter(team, seed = 0) {
     part(head, rbox(0.03, 0.02, 0.012, 0.004), M.plastic(0x202020), 0, 0.27, 0.12); // Lampe hinten
     if (V.eyes === 'goggles') {
       part(head, new THREE.TorusGeometry(0.128, 0.012, 6, 28, Math.PI * 1.1), M.rubber(), 0, 0.12, 0.0, Math.PI / 2, 0, Math.PI * 0.95 + Math.PI / 2 - 0.15);
-      const lens = part(head, rbox(0.13, 0.045, 0.02, 0.012), M.lens(0xc8a040, 0.55), 0, 0.118, -0.128);
+      const lens = part(head, rbox(0.13, 0.045, 0.02, 0.012), M.lens(0xc8a040, 0.55), 0, 0.118, -0.128 + ez);
       lens.userData.part = false;
     } else if (V.eyes === 'visor') {
       const vis = part(head, new THREE.SphereGeometry(0.15, 22, 10, Math.PI * 0.5 + 0.35, Math.PI - 0.7, Math.PI * 0.32, Math.PI * 0.3), M.lens(0x22303a, 0.45), 0, 0.12, 0.0, 0, 0, 0, 1, 1, 1.07);
       vis.userData.part = false;
     } else {
-      for (const s of [-1, 1]) { const l = part(head, rbox(0.048, 0.03, 0.01, 0.007), M.lens(0x333a40, 0.85), s * 0.038, 0.118, -0.127); l.userData.part = false; }
+      for (const s of [-1, 1]) { const l = part(head, rbox(0.048, 0.03, 0.01, 0.007), M.lens(0x333a40, 0.85), s * 0.038, 0.118, -0.127 + ez); l.userData.part = false; }
     }
   }
 
@@ -497,6 +513,8 @@ export function createCharacter(team, seed = 0) {
   flash.scale.set(0.35, 0.35, 1); flash.visible = false;
   root.add(flash);
 
+  const hits = [];
+  const hitBones = [head, chest, spine, pelvis, legs[-1].thigh, legs[1].thigh, legs[-1].shin, legs[1].shin, arms[-1].upper, arms[1].upper, arms[-1].lower, arms[1].lower];
   const ch = {
     root, body, pelvis, spine, chest, head, aim, gunHolder, legs, arms, backpack, kit, flash,
     gun: null, gunKey: null, gunType: null, phase: 0, deathT: 0, flashUntil: 0, flinch: 0, kick: 0,
@@ -517,7 +535,23 @@ export function createCharacter(team, seed = 0) {
       gunHolder.rotation.set(t === 'knife' ? -0.9 : 0, 0, 0);
     },
     fire() { this.flashUntil = performance.now() + 50; this.kick = 1; },
-    hit() { this.flinch = 1; },
+    // Treffer: Blutfleck an der getroffenen Körperstelle (hängt am Gelenk, bewegt sich mit)
+    hit(worldPos) {
+      this.flinch = 1;
+      if (!worldPos) return;
+      root.updateMatrixWorld(true);
+      let best = null, bd = Infinity;
+      for (const b of hitBones) { b.getWorldPosition(_hv); const d = _hv.distanceToSquared(worldPos); if (d < bd) { bd = d; best = b; } }
+      if (!best) return;
+      const m = new THREE.Mesh(HIT_GEO, HIT_MAT);
+      best.worldToLocal(m.position.copy(worldPos));
+      m.scale.setScalar(0.7 + Math.random() * 0.6);
+      m.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+      best.add(m);
+      hits.push(m);
+      if (hits.length > 6) { const o = hits.shift(); o.parent && o.parent.remove(o); }
+    },
+    clearHits() { for (const o of hits) o.parent && o.parent.remove(o); hits.length = 0; },
     muzzleWorld(out) {
       if (!this.gun) return root.getWorldPosition(out);
       return this.gun.localToWorld(out.copy(this.gun.userData.muzzle));
@@ -660,6 +694,7 @@ export function createCharacter(team, seed = 0) {
     dispose() {
       root.parent && root.parent.remove(root);
       gunHolder.clear(); // Waffengeometrien sind zwischengespeichert und werden weiterverwendet
+      this.clearHits();
       const sk = new Set();
       root.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); if (o.skeleton) sk.add(o.skeleton); } });
       for (const s of sk) s.dispose();

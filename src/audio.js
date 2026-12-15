@@ -1,5 +1,6 @@
 // Alle Klänge werden zur Laufzeit synthetisiert (WebAudio), keine Audiodateien nötig.
 let ctx = null, master = null, noiseBuf = null;
+let reverbIn = null; const rooms = {};
 const listener = { x: 0, y: 0, z: 0, yaw: 0 };
 let volume = 0.6;
 
@@ -13,10 +14,44 @@ function ensure() {
   const comp = ctx.createDynamicsCompressor();
   comp.threshold.value = -14; comp.ratio.value = 6;
   master.connect(comp); comp.connect(ctx.destination);
+  // Hall: drei Räume (offen, Gasse, innen), überblendet nach der Umgebung des Hörers
+  reverbIn = ctx.createGain(); reverbIn.gain.value = 1;
+  const pre = ctx.createBiquadFilter(); pre.type = 'lowpass'; pre.frequency.value = 3800;
+  reverbIn.connect(pre);
+  for (const [k, cfg] of Object.entries(ROOMS)) {
+    const cv = ctx.createConvolver(); cv.buffer = impulse(cfg);
+    const g = ctx.createGain(); g.gain.value = k === 'open' ? 1 : 0;
+    pre.connect(cv); cv.connect(g); g.connect(master);
+    rooms[k] = g;
+  }
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   return true;
+}
+
+// Impulsantworten: Nachhall (Rauschen mit exponentiellem Abklingen) + diskrete Echos
+const ROOMS = {
+  open: { len: 2.2, decay: 3.2, level: 0.32, echoes: [[0.21, 0.35], [0.47, 0.22], [0.9, 0.12]], early: 0.25 },
+  narrow: { len: 1.6, decay: 4.2, level: 0.5, echoes: [[0.035, 0.6], [0.07, 0.45], [0.11, 0.3], [0.16, 0.2]], early: 0.6 },
+  indoor: { len: 1.1, decay: 5.5, level: 0.75, echoes: [[0.012, 0.7], [0.025, 0.55], [0.04, 0.4]], early: 0.9 },
+};
+function impulse(c) {
+  const sr = ctx.sampleRate, n = Math.floor(sr * c.len);
+  const b = ctx.createBuffer(2, n, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = b.getChannelData(ch);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const onset = Math.min(1, t / 0.02);
+      d[i] = (Math.random() * 2 - 1) * Math.exp(-t * c.decay) * c.level * onset * (0.6 + c.early * 0.4 * Math.exp(-t * 20));
+    }
+    for (const [t, a] of c.echoes) {
+      const i0 = Math.floor((t + (ch ? 0.007 : 0)) * sr);
+      for (let k = 0; k < 220 && i0 + k < n; k++) d[i0 + k] += (Math.random() * 2 - 1) * a * Math.exp(-k / 60);
+    }
+  }
+  return b;
 }
 
 function spatial(pos, ref = 8) {
@@ -35,16 +70,25 @@ let voices = 0;
 const MAX_VOICES = 56;
 function voice(node) { voices++; node.onended = () => { voices--; }; }
 
-function out(pos, ref, vol) {
+// wet: Anteil im Hall (entfernte Klänge hallen stärker); occl: hinter Wänden
+function out(pos, ref, vol, wet = 0, occl = false) {
   const s = spatial(pos, ref);
-  if (s.gain * vol < 0.004 || (pos && voices > MAX_VOICES)) return { node: null, gain: s.gain * vol < 0.004 ? 0 : s.gain };
+  const dry = s.gain * vol * (occl ? 0.55 : 1);
+  const wv = wet ? vol * wet * Math.min(1, s.gain * 2.2 + 0.08) * (occl ? 1.2 : 1) : 0;
+  if ((dry < 0.004 && wv < 0.004) || (pos && voices > MAX_VOICES)) return { node: null, gain: dry < 0.004 ? 0 : s.gain };
   const g = ctx.createGain();
-  g.gain.value = s.gain * vol;
+  g.gain.value = 1;
+  const dg = ctx.createGain(); dg.gain.value = dry;
+  g.connect(dg);
+  if (wv >= 0.004) {
+    const sg = ctx.createGain(); sg.gain.value = wv * (1 - Math.min(0.6, s.gain * 0.5));
+    g.connect(sg); sg.connect(reverbIn);
+  }
   if (ctx.createStereoPanner) {
     const p = ctx.createStereoPanner();
     p.pan.value = s.pan || 0;
-    g.connect(p); p.connect(master);
-  } else g.connect(master);
+    dg.connect(p); p.connect(master);
+  } else dg.connect(master);
   return { node: g, gain: s.gain };
 }
 
@@ -83,21 +127,27 @@ export const Sound = {
   init() { ensure(); if (ctx && ctx.state === 'suspended') ctx.resume(); },
   setVolume(v) { volume = v; if (master) master.gain.value = v; },
   setListener(x, y, z, yaw) { listener.x = x; listener.y = y; listener.z = z; listener.yaw = yaw; },
+  // Gewichte der Hallräume (Summe ~1), weich überblendet
+  setEnv(w) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (const k of Object.keys(rooms)) rooms[k].gain.setTargetAtTime(w[k] || 0, t, 0.35);
+  },
 
-  shot(snd, pos, silenced = false) {
+  shot(snd, pos, silenced = false, occl = false) {
     if (!ctx) return;
     const t = ctx.currentTime;
     if (silenced) {
-      const o = out(pos, 5, 0.5);
+      const o = out(pos, 5, 0.5, 0.15, occl);
       if (o.gain < 0.01) return;
       noise(o.node, t, 0.09, 'bandpass', 2500, 1.2, 0.002, 0.8);
       noise(o.node, t, 0.05, 'highpass', 5000, 0.7, 0.001, 0.3);
       return;
     }
-    const o = out(pos, 9, snd.v);
-    if (o.gain < 0.005) return;
-    // Entfernte Schüsse dumpfer
-    const far = Math.max(0.25, o.gain);
+    const o = out(pos, 9, snd.v, 0.9, occl);
+    if (!o.node) return;
+    // Entfernte und verdeckte Schüsse dumpfer
+    const far = Math.max(0.25, o.gain) * (occl ? 0.45 : 1);
     noise(o.node, t, snd.d, 'lowpass', snd.f * (0.5 + far * 0.5), 0.8, 0.001, 1);
     noise(o.node, t, snd.d * 0.4, 'highpass', 3000, 0.5, 0.001, 0.35 * far);
     if (snd.t) tone(o.node, t, 0.12, snd.t * 1.8, 'sine', 0.9, snd.t * 0.5, 0.001);
@@ -151,13 +201,13 @@ export const Sound = {
   pin(pos) { if (!ctx) return; const o = out(pos, 3, 0.4); tone(o.node, ctx.currentTime, 0.05, 2200, 'square', 0.15); noise(o.node, ctx.currentTime + 0.05, 0.08, 'highpass', 3000, 1, 0.002, 0.3); },
   explosion(pos, big = false) {
     if (!ctx) return;
-    const o = out(pos, big ? 40 : 18, big ? 1.6 : 1.2);
+    const o = out(pos, big ? 40 : 18, big ? 1.6 : 1.2, 1.1);
     const t = ctx.currentTime;
     noise(o.node, t, big ? 3 : 1.6, 'lowpass', big ? 500 : 800, 0.7, 0.005, 1, 80);
     noise(o.node, t, 0.3, 'highpass', 1500, 0.5, 0.002, 0.5);
     tone(o.node, t, big ? 1.5 : 0.8, 70, 'sine', 1, 25, 0.005);
   },
-  flashbang(pos) { if (!ctx) return; const o = out(pos, 15, 1.2); const t = ctx.currentTime; noise(o.node, t, 0.5, 'highpass', 800, 0.6, 0.001, 1); tone(o.node, t, 0.3, 120, 'sine', 0.8, 40); },
+  flashbang(pos) { if (!ctx) return; const o = out(pos, 15, 1.2, 0.8); const t = ctx.currentTime; noise(o.node, t, 0.5, 'highpass', 800, 0.6, 0.001, 1); tone(o.node, t, 0.3, 120, 'sine', 0.8, 40); },
   ringing(strength) {
     if (!ctx) return;
     const g = ctx.createGain(); g.gain.value = 0.25 * strength; g.connect(master);

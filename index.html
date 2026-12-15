@@ -35,6 +35,12 @@
   #killfeed { position: absolute; top: 10px; right: 14px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
   #killfeed div { background: rgba(10, 8, 5, 0.6); padding: 3px 10px; border-radius: 4px; font-size: 14px; }
   #killfeed .me { border: 1px solid #d33; }
+  #killfeed div { display: flex; align-items: center; gap: 6px; }
+  #killfeed .kfw { display: inline-flex; align-items: center; gap: 3px; color: #f0e6d0; }
+  .wicon { display: block; filter: drop-shadow(0 1px 1px #000); }
+  #radio { position: absolute; left: 14px; bottom: 96px; display: flex; flex-direction: column; gap: 3px; max-width: 46vw; }
+  #radio div { background: rgba(10, 8, 5, 0.55); padding: 3px 9px; border-radius: 4px; font-size: 13.5px; text-shadow: 0 1px 2px #000; }
+  #radio b { font-weight: 600; } #radio .tc { color: #e8b04a; } #radio .ctc { color: #7fb4ff; }
   .tc { color: #e8b04a; } .ctc { color: #6fa8e8; }
   #radar { position: absolute; top: 12px; left: 12px; border-radius: 50%; border: 2px solid rgba(255, 220, 150, 0.35); background: rgba(10, 10, 8, 0.55); }
   #radarlabel { position: absolute; top: 196px; left: 12px; width: 180px; text-align: center; font-size: 12px; opacity: 0.8; }
@@ -103,6 +109,7 @@
   <div id="cross"><div id="c1"></div><div id="c2"></div><div id="c3"></div><div id="c4"></div></div>
   <div id="score" class="panel"><span class="alive tc" id="aliveT">5</span><span class="t" id="scoreT">0</span><span class="rnd" id="round">Runde 1</span><span class="ct" id="scoreCT">0</span><span class="alive ctc" id="aliveCT">5</span></div>
   <div id="killfeed"></div>
+  <div id="radio"></div>
   <div id="hp" class="panel"><span class="icon">✚</span><span class="big" id="hpv">100</span></div>
   <div id="armor" class="panel"><span class="icon" id="armicon">⛉</span><span class="big" id="armv">0</span></div>
   <div id="timer" class="panel big">1:55</div>

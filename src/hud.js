@@ -1,4 +1,6 @@
 // HUD, Kaufmenü, Punkteliste, Radar.
+import { Sound } from './audio.js';
+import { weaponIcon, HEADSHOT_ICON, WALLBANG_ICON } from './icons.js';
 import { CELL, ROUND } from './config.js';
 import { W, H, cellAt, SITES } from './map.js';
 import { WEAPONS, EQUIP, BUY_MENU, itemInfo } from './weapons.js';
@@ -10,7 +12,7 @@ export class HUD {
     this.g = game;
     this.el = {};
     for (const id of ['hud', 'hpv', 'armv', 'armicon', 'timer', 'money', 'mdelta', 'wname', 'mag', 'res', 'scoreT', 'scoreCT', 'aliveT', 'aliveCT', 'round',
-      'killfeed', 'center', 'notice', 'targetname', 'progress', 'progresslabel', 'bombicon', 'buyicon', 'scope', 'blind', 'hurt', 'hitdir', 'spec',
+      'killfeed', 'radio', 'center', 'notice', 'targetname', 'progress', 'progresslabel', 'bombicon', 'buyicon', 'scope', 'blind', 'hurt', 'hitdir', 'spec',
       'buy', 'board', 'radar', 'radarlabel', 'cross', 'c1', 'c2', 'c3', 'c4']) this.el[id] = $(id);
     this.centerUntil = 0; this.noticeUntil = 0; this.moneyDeltaUntil = 0;
     this.buyOpen = false; this.buyCat = -1;
@@ -41,16 +43,27 @@ export class HUD {
   moneyDelta(v) { this.txt(this.el.mdelta, (v >= 0 ? '+$' : '-$') + Math.abs(v)); this.el.mdelta.style.color = v >= 0 ? '#8fdc6e' : '#ff6a4a'; this.moneyDeltaUntil = this.g.now + 2.5; }
   hurt(amount, angle) { this.hurtAlpha = Math.min(0.9, this.hurtAlpha + amount / 60); if (angle !== null) { this.hitAlpha = 1; this.hitAngle = angle; } }
 
-  kill(att, vic, weaponName, hs) {
+  kill(att, vic, def, hs, wallbang) {
     const d = document.createElement('div');
     const me = this.g.player;
     if (att === me || vic === me) d.className = 'me';
     const tc = (e) => (e.team === 'T' ? 'tc' : 'ctc');
-    d.innerHTML = (att && att !== vic ? `<span class="${tc(att)}">${att.name}</span> ` : '') +
-      `<span style="opacity:.85">[${weaponName}${hs ? ' ✛Kopf' : ''}]</span> <span class="${tc(vic)}">${vic.name}</span>`;
+    const esc = (t) => String(t).replace(/[<&>]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]);
+    d.innerHTML = (att && att !== vic ? `<span class="${tc(att)}">${esc(att.name)}</span> ` : '') +
+      `<span class="kfw" title="${esc(def ? def.name : 'Welt')}">${weaponIcon(def)}${wallbang ? WALLBANG_ICON : ''}${hs ? HEADSHOT_ICON : ''}</span> <span class="${tc(vic)}">${esc(vic.name)}</span>`;
     this.el.killfeed.prepend(d);
     this.feed.push({ d, t: this.g.now + 6 });
     while (this.el.killfeed.children.length > 6) this.el.killfeed.lastChild.remove();
+  }
+
+  radio(name, text, team) {
+    const d = document.createElement('div');
+    d.innerHTML = `<b class="${team === 'T' ? 'tc' : 'ctc'}">${name}</b> <span style="opacity:.7">(Funk)</span>: `;
+    d.appendChild(document.createTextNode(text));
+    this.el.radio.appendChild(d);
+    this.feed.push({ d, t: this.g.now + 5 });
+    while (this.el.radio.children.length > 4) this.el.radio.firstChild.remove();
+    Sound.radio();
   }
 
   // DOM nur bei Änderung anfassen (spart Layout-Arbeit pro Bild)
@@ -127,7 +140,7 @@ export class HUD {
     // Zuschauer
     if (!p.alive) {
       const tgt = g.specTarget;
-      this.txt(this.el.spec, tgt ? `Zuschauer: ${tgt.name} (${Math.ceil(tgt.hp)} HP) – Klick: nächster Spieler` : 'Du bist tot – warte auf die nächste Runde');
+      this.txt(this.el.spec, tgt ? `Zuschauer: ${tgt.name} · ${Math.ceil(tgt.hp)} HP · ${tgt.curDef().name}  —  Linksklick/Rechtsklick: Spieler wechseln · Leertaste: ${g.specThird ? 'Ego-Sicht' : 'Verfolgerkamera'}` : 'Du bist tot – warte auf die nächste Runde');
     } else this.txt(this.el.spec, '');
     // Zielname
     const tn = g.aimedEntity;

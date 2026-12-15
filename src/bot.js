@@ -23,7 +23,7 @@ export class BotBrain {
     this.pauseUntil = 0; this.burstLen = 3; this.semiToggle = false;
     this.thinkAt = 0; this.lookAt = null; this.lookUntil = 0; this.heard = null;
     this.stuckCheck = 0; this.stuckPos = new THREE.Vector3(); this.unstickUntil = 0;
-    this.throwPlan = null; this.startDelay = 0; this.role = null; this.site = null;
+    this.throwPlan = null; this.startDelay = 0; this.role = null; this.site = null; this.retakeSmoked = false; this.retakeWait = 0;
     this.glanceAt = 0; this.glanceYaw = 0;
     this.moveDir = null;
     this.mv = null; this.sv = 0; this.speedK = 1; this.dt = 1 / 60;
@@ -61,6 +61,8 @@ export class BotBrain {
     let moving = true;
 
     // --------- Kampf ---------
+    const dodging = now < (this.dodgeUntil || 0);
+    if (dodging && !blind) { inp.f = 0; inp.s = 0; this.turnTo(this.lookAt, dt, true); return; }
     if (this.target && this.target.alive && this.targetVisible && !blind) {
       const t = this.target;
       const dist = e.pos.distanceTo(t.pos);
@@ -135,6 +137,7 @@ export class BotBrain {
       if (gun && gun.mag < gun.def.mag * 0.4 && gun.reserve > 0 && !e.reloadEnd && now - this.lastSeenTime > 2) inp.reload = true;
       if (e.cur === 'knife' && e.bestSlot() !== 'knife' && !this.throwPlan) e.select(e.bestSlot());
       this.objective(dt);
+      if (this.throwPlan) { inp.f = 0; inp.s = 0; }
       if (!aimPoint) aimPoint = this.idleLook();
     }
 
@@ -215,6 +218,7 @@ export class BotBrain {
           this.burstLen = bestD > 22 ? 3 : bestD > 10 ? 6 : 30;
         }
       }
+      if (best !== this.target || now - this.lastSeenTime > 3) g.tactics.report(e, best);
       this.target = best; this.targetVisible = true;
       this.lastSeen = best.pos.clone(); this.lastSeenTime = now;
       this.throwPlan = null;
@@ -228,7 +232,10 @@ export class BotBrain {
       if (!this.throwPlan && this.lastSeen && now - this.lastSeenTime > 0.8 && now - this.lastSeenTime < 4 && Math.random() < 0.13 * this.sk.nade) {
         const d = e.pos.distanceTo(this.lastSeen);
         const type = e.nades.he > 0 ? 'he' : e.nades.flash > 0 && d > 8 ? 'flash' : null;
-        if (type && d > 6 && d < 28) this.throwPlan = { type, target: this.lastSeen.clone(), until: now + 2.5 };
+        if (type && d > 6 && d < 28) {
+          const plan = g.planThrow(e, this.lastSeen, type);
+          if (plan && plan.err < (type === 'flash' ? 6 : 3.5)) this.setThrow(type, plan, 0);
+        }
       }
     }
     // Feststecken?
@@ -243,19 +250,21 @@ export class BotBrain {
     }
   }
 
+  // Wurf mit vorab berechnetem Winkel (siehe Game.planThrow)
+  setThrow(type, plan, delay = 0) {
+    const now = this.g.now;
+    this.throwPlan = { type, yaw: plan.yaw, pitch: plan.pitch, notBefore: now + delay, until: now + delay + 4, fired: false };
+  }
   updateThrow() {
     const e = this.e, now = this.g.now, p = this.throwPlan;
-    if (now > p.until || e.nades[p.type] <= 0) { this.throwPlan = null; return null; }
-    if (e.cur !== p.type) { e.select(p.type); return p.target; }
     const eye = e.eye(new THREE.Vector3());
-    const dx = p.target.x - eye.x, dz = p.target.z - eye.z;
-    const d = Math.hypot(dx, dz);
-    const v = 18, gr = 11;
-    const th = 0.5 * Math.asin(Math.min(1, (d * gr) / (v * v))) + 0.05;
-    const aim = new THREE.Vector3(p.target.x, eye.y + Math.tan(th) * d, p.target.z);
-    if (now >= e.switchEnd && this.angleTo(aim) < 0.05 && !e.pendingThrow) {
+    const aim = eye.clone().add(new THREE.Vector3(-Math.sin(p.yaw) * Math.cos(p.pitch), Math.sin(p.pitch), -Math.cos(p.yaw) * Math.cos(p.pitch)).multiplyScalar(10));
+    if (p.fired) { if (!e.pendingThrow) this.throwPlan = null; return aim; }
+    if (now > p.until || e.nades[p.type] <= 0) { this.throwPlan = null; return null; }
+    if (e.cur !== p.type) { e.select(p.type); return aim; }
+    if (now >= p.notBefore && now >= e.switchEnd && this.angleTo(aim) < 0.025 && Math.hypot(e.vel.x, e.vel.z) < 0.8 && !e.pendingThrow) {
       e.input.fire = true;
-      this.throwPlan = null;
+      p.fired = true;
     }
     return aim;
   }
@@ -272,6 +281,8 @@ export class BotBrain {
       if (bomb.state === 'planted') {
         if (!this.hold || this.hold.site !== bomb.site) this.pickHold(T_HOLDS[bomb.site], bomb.site);
         goal = this.hold.pos;
+        // wird entschärft: zur Bombe drängen
+        if (bomb.defuser && Math.hypot(e.pos.x - bomb.pos.x, e.pos.z - bomb.pos.z) < 30) { goal = bomb.pos; stopDist = 3; }
       } else if (e.hasBomb) {
         const site = SITES[this.site || 'A'];
         if (this.waypoints.length) goal = this.waypoints[0];
@@ -297,6 +308,20 @@ export class BotBrain {
         if (g.defuserBot === e || !g.defuserBot) {
           g.defuserBot = e;
           goal = bomb.pos; stopDist = 0.4;
+          const tAlive = g.entities.some((o) => o.alive && o.team === 'T');
+          const mates = g.entities.filter((o) => o !== e && o.alive && o.team === 'CT');
+          const left = bomb.explodeAt - now;
+          // Rauch auf die Bombe als Deckung fürs Entschärfen
+          if (tAlive && !this.retakeSmoked && d < 18 && d > 6 && e.nades.smoke > 0 && left > 12) {
+            this.retakeSmoked = true;
+            const plan = g.planThrow(e, bomb.pos, 'smoke');
+            if (plan && plan.err < 3.5) { this.setThrow('smoke', plan, 0); g.tactics.radio(e, 'Rauch auf die Bombe – ich entschärfe!'); inp.f = 0; inp.s = 0; return; }
+          }
+          // auf Unterstützung warten, solange Zeit ist
+          if (g.tactics.cfg.retakeWait && tAlive && d < 14 && d > 2 && left > (e.hasKit ? 12 : 17) && mates.length && !mates.some((o) => Math.hypot(o.pos.x - bomb.pos.x, o.pos.z - bomb.pos.z) < 16)) {
+            if (!this.retakeWait) { this.retakeWait = now; g.tactics.radio(e, `Bombe auf ${bomb.site} – sammeln zum Zurückholen!`); }
+            if (now - this.retakeWait < 7) { inp.f = 0; inp.s = 0; inp.walk = true; return; }
+          }
           if (d < 1.1) { inp.f = 0; inp.s = 0; inp.use = true; inp.crouch = true; return; }
         } else {
           if (!this.hold || this.hold.site !== bomb.site) this.pickHold(CT_HOLDS[bomb.site], bomb.site);
@@ -314,7 +339,16 @@ export class BotBrain {
 
     if (!goal) { inp.f = 0; inp.s = 0; return; }
     const d = Math.hypot(e.pos.x - goal.x, e.pos.z - goal.z);
-    if (this.waypoints.length && goal === this.waypoints[0] && d < 2.2) { this.waypoints.shift(); this.path = null; return; }
+    if (this.waypoints.length && goal === this.waypoints[0] && d < 2.2) {
+      // Sammelpunkt vor dem Platz: warten, bis das Team bereit ist
+      if (goal.stage && !g.tactics.goT()) {
+        g.tactics.arrive(e);
+        const nx = this.waypoints[1];
+        if (nx && !this.throwPlan) { this.lookAt = new THREE.Vector3(nx.x, e.pos.y + 1.5, nx.z); this.lookUntil = now + 0.3; }
+        inp.f = 0; inp.s = 0; inp.walk = true; return;
+      }
+      this.waypoints.shift(); this.path = null; return;
+    }
     if (this.hold && goal === this.hold.pos) {
       if (d < 0.6) this.holdReached = true;
       if (this.holdReached && d < 1.5) { inp.f = 0; inp.s = 0; inp.walk = true; return; }
