@@ -32,6 +32,8 @@ export class Game {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Q === 'low', powerPreference: 'high-performance', stencil: false });
     this.basePR = Math.min(devicePixelRatio, Q === 'ultra' ? 2 : Q === 'high' ? 1.25 : 1);
     this.renderer.setPixelRatio(this.basePR);
+    this.perfEl = opts.fps ? document.getElementById('perf') : null;
+    if (this.perfEl) this.perfEl.classList.remove('hidden');
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = Q !== 'low';
@@ -86,19 +88,37 @@ export class Game {
 
   // Dynamische Auflösung: bei niedriger Bildrate Renderauflösung senken, bei Reserve wieder anheben
   adaptResolution(dt) {
-    const a = this.adapt || (this.adapt = { acc: 0, n: 0, t: 0, scale: 1 });
-    // Auf „Ultra“ immer volle Auflösung (sonst wirkt das Bild verwaschen)
-    if (this.quality === 'ultra' || dt <= 0 || dt >= 0.2) return;
+    const a = this.adapt || (this.adapt = { acc: 0, n: 0, t: 0, scale: 1, blockUp: 0, raisedAt: -99 });
+    if (dt <= 0) return;
+    this.updatePerf(dt);
+    dt = Math.min(dt, 0.2); // einzelne Hänger nicht überbewerten
     // Größenwechsel kosten einen Ruckler (Puffer neu anlegen): nur selten und mit klarer Tendenz anpassen
     a.acc += dt; a.n++; a.t += dt;
     if (a.t < 3) return;
     const avg = a.acc / a.n; a.acc = 0; a.n = 0; a.t = 0;
     a.bad = avg > 1 / 45 ? (a.bad || 0) + 1 : 0;
-    a.good = avg < 1 / 80 ? (a.good || 0) + 1 : 0;
+    // auch auf 60-Hz-Bildschirmen (MacBook) wieder hochschalten, wenn stabil ~60 fps
+    a.good = avg < 1 / 57 ? (a.good || 0) + 1 : 0;
     let s = a.scale;
-    if (a.bad >= 2) { s = Math.max(0.75, s - 0.125); a.bad = 0; }
-    else if (a.good >= 4) { s = Math.min(1, s + 0.125); a.good = 0; }
+    // Ultra bleibt auf Retina-Displays scharf (mind. 1,5-fache Pixeldichte)
+    const min = this.quality === 'ultra' ? 0.75 : 0.625;
+    if (a.bad >= 2) {
+      s = Math.max(min, s - 0.125); a.bad = 0;
+      // Hochschalten ist gerade gescheitert: eine Minute nicht erneut versuchen (kein Pendeln)
+      if (this.now - a.raisedAt < 10) a.blockUp = this.now + 60;
+    } else if (a.good >= 4 && this.now > a.blockUp) { s = Math.min(1, s + 0.125); a.good = 0; if (s !== a.scale) a.raisedAt = this.now; }
     if (Math.abs(s - a.scale) > 0.01) { a.scale = s; this.renderer.setPixelRatio(this.basePR * s); this.resize(); }
+  }
+  // Leistungsanzeige (Menüoption): Bildrate, langsamstes Bild, Renderauflösung
+  updatePerf(dt) {
+    const el = this.perfEl;
+    if (!el) return;
+    const p = this.perf || (this.perf = { t: 0, n: 0, max: 0 });
+    p.t += dt; p.n++; p.max = Math.max(p.max, dt);
+    if (p.t < 0.5) return;
+    const c = this.renderer.domElement;
+    el.textContent = `${Math.round(p.n / p.t)} fps · ${(p.t / p.n * 1000).toFixed(1)} ms (max ${(p.max * 1000).toFixed(0)}) · ${c.width}×${c.height} · ${Math.round(this.adapt.scale * 100)} %`;
+    p.t = 0; p.n = 0; p.max = 0;
   }
 
   // Alle Shader vorab übersetzen, damit es im Spiel nicht hakt
