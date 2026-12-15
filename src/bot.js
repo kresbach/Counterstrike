@@ -23,7 +23,7 @@ export class BotBrain {
     this.pauseUntil = 0; this.burstLen = 3; this.semiToggle = false;
     this.thinkAt = 0; this.lookAt = null; this.lookUntil = 0; this.heard = null;
     this.stuckCheck = 0; this.stuckPos = new THREE.Vector3(); this.unstickUntil = 0;
-    this.throwPlan = null; this.startDelay = 0; this.role = null; this.site = null; this.retakeSmoked = false; this.retakeWait = 0;
+    this.throwPlan = null; this.startDelay = 0; this.role = null; this.site = null; this.retakeSmoked = false; this.retakeWait = 0; this.dodgeUntil = 0;
     this.glanceAt = 0; this.glanceYaw = 0;
     this.moveDir = null;
     this.mv = null; this.sv = 0; this.speedK = 1; this.dt = 1 / 60;
@@ -62,7 +62,7 @@ export class BotBrain {
 
     // --------- Kampf ---------
     const dodging = now < (this.dodgeUntil || 0);
-    if (dodging && !blind) { inp.f = 0; inp.s = 0; this.turnTo(this.lookAt, dt, true); return; }
+    if (dodging && !blind && this.lookAt) { inp.f = 0; inp.s = 0; this.turnTo(this.lookAt, dt, true); return; }
     if (this.target && this.target.alive && this.targetVisible && !blind) {
       const t = this.target;
       const dist = e.pos.distanceTo(t.pos);
@@ -233,7 +233,10 @@ export class BotBrain {
         const d = e.pos.distanceTo(this.lastSeen);
         const type = e.nades.he > 0 ? 'he' : e.nades.flash > 0 && d > 8 ? 'flash' : null;
         if (type && d > 6 && d < 28) {
-          const plan = g.planThrow(e, this.lastSeen, type);
+          // spontane Würfe streuen je nach Können (geplante Team-Würfe sind genauer)
+          const sc = 1.2 + this.sk.error * 45;
+          const tgt = { x: this.lastSeen.x + rand(-sc, sc), z: this.lastSeen.z + rand(-sc, sc) };
+          const plan = g.planThrow(e, tgt, type);
           if (plan && plan.err < (type === 'flash' ? 6 : 3.5)) this.setThrow(type, plan, 0);
         }
       }

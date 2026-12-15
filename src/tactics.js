@@ -155,6 +155,12 @@ export class Tactics {
     const entries = T_ROUTES[site].map((r) => r[r.length - 1]);
     const entry = entries.sort((a, b) => Math.hypot(a.x - mean.x, a.z - mean.z) - Math.hypot(b.x - mean.x, b.z - mean.z))[0];
     const smoker = cts.filter((e) => e.nades.smoke > 0 && !e.brain.target && Math.hypot(e.pos.x - entry.x, e.pos.z - entry.z) < 30)[0];
+    // HE auf die gemeldete Gruppe
+    const he = cts.filter((e) => e !== smoker && e.nades.he > 0 && !e.brain.target && !e.brain.throwPlan && Math.hypot(e.pos.x - mean.x, e.pos.z - mean.z) < 26)[0];
+    if (he) {
+      const plan = g.planThrow(he, mean, 'he');
+      if (plan && plan.err < 4) he.brain.setThrow('he', plan, 0);
+    }
     if (smoker && !C.smoked) {
       const plan = g.planThrow(smoker, entry, 'smoke');
       if (plan && plan.err < 4) { smoker.brain.setThrow('smoke', plan, 0); C.smoked = true; }
