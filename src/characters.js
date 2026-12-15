@@ -29,7 +29,7 @@ const M = {
   knit: (hex) => texMat('knit' + hex, () => TX.knit(hex), {}, true),
   web: (hex) => texMat('web' + hex, () => TX.webbing(hex), { roughness: 0.85 }),
   lea: (hex) => texMat('lea' + hex, () => TX.leather(hex), { roughness: 0.62 }),
-  skin: (hex) => texMat('skin' + hex, () => TX.skin(hex), { roughness: 0.55 }),
+  skin: (hex) => texMat('skin' + hex, () => TX.skin(hex), { roughness: 0.6, color: new THREE.Color().setRGB(0.9, 0.93, 1) }),
   shemagh: () => texMat('shem', () => TX.shemagh(), {}, true),
   rubber: () => colMat('rubber', { color: 0x1a1a1a, roughness: 0.85 }),
   plastic: (hex) => colMat('pl' + hex, { color: hex, roughness: 0.55, metalness: 0.05 }),
@@ -298,6 +298,9 @@ function buildFace(head, V, skin) {
     part(head, new THREE.SphereGeometry(0.082, 20, 12, Math.PI * 0.15, Math.PI * 0.7, Math.PI * 0.42, Math.PI * 0.45), bm, 0, 0.07, -0.012, 0, Math.PI, 0, 1.08, 1.05, 1.08);
     part(head, rbox(0.05, 0.012, 0.012, 0.005), bm, 0, 0.058, -0.098); // Schnurrbart
   }
+  // Haare am Hinterkopf und an den Seiten (sonst wirkt der Kopf von hinten wie eine nackte Kugel)
+  const hairM = M.hair(V.beard || 0x1e1712);
+  part(head, new THREE.SphereGeometry(0.104, 22, 10, Math.PI * 0.5 - 1.25, 2.5, Math.PI * 0.2, Math.PI * 0.42), hairM, 0, 0.105, 0.012, 0, 0, 0, 0.94, 1.13, 1.06);
   // Kopfbedeckung
   const hc = M.knit(V.hatCol || 0x2a2a2a);
   if (V.hat === 'beanie') {
@@ -407,7 +410,7 @@ export function createCharacter(team, seed = 0) {
     part(head, sph(0.078, 18, 12), headMat, 0, 0.045, -0.025, 0, 0, 0, 1.05, 0.95, 1.05); // Kinn
     part(head, cyl(0.058, 0.068, 0.1, 12), headMat, 0, -0.0, 0.01);
     // Augenpartie (Haut) und Augen
-    const band = new THREE.SphereGeometry(0.1065, 20, 4, Math.PI * 0.5 + 0.55, Math.PI - 1.1, Math.PI * 0.43, Math.PI * 0.1);
+    const band = new THREE.SphereGeometry(0.1065, 20, 4, Math.PI + 0.55, Math.PI - 1.1, Math.PI * 0.43, Math.PI * 0.1);
     part(head, band, skin, 0, 0.1, 0.005, 0, 0, 0, 0.95, 1.17, 1.08);
     for (const s of [-1, 1]) {
       part(head, sph(0.012, 10, 8), M.eye(), s * 0.036, 0.115, -0.104, 0, 0, 0, 1, 0.75, 0.7);
@@ -415,7 +418,7 @@ export function createCharacter(team, seed = 0) {
     }
     part(head, lathe([[-0.02, 0.013], [0.0, 0.012], [0.024, 0.0005]], 0.9, 10), headMat, 0, 0.083, -0.11, -0.35, 0, 0); // Nase unter Stoff
     if (V.head === 'shemagh') {
-      part(head, rbox(0.17, 0.22, 0.05, 0.02), headMat, 0, -0.05, 0.1, 0.3, 0, 0); // Tuchende hinten
+      part(head, new THREE.SphereGeometry(0.1, 18, 8, Math.PI * 0.5 - 1.0, 2.0, Math.PI * 0.5, Math.PI * 0.42), headMat, 0, 0.07, 0.022, -0.12, 0, 0, 1.02, 1.7, 1.12); // Tuchende hinten, liegt am Nacken an
       part(head, new THREE.TorusGeometry(0.105, 0.025, 8, 22), headMat, 0, 0.19, 0.0, Math.PI / 2, 0, 0, 0.95, 1.1, 1); // Wickel
       part(chest, new THREE.TorusGeometry(0.085, 0.022, 8, 20), headMat, 0, 0.31, 0, Math.PI / 2, 0, 0, 1.1, 1.0, 1); // Schal
     }
@@ -654,7 +657,14 @@ export function createCharacter(team, seed = 0) {
       chest.rotation.set(0, 0, 0);
       head.rotation.set(-e2 * 0.5 * dir, (Math.sin(ent.id) * 0.6) * e2, 0);
     },
-    dispose() { root.parent && root.parent.remove(root); },
+    dispose() {
+      root.parent && root.parent.remove(root);
+      gunHolder.clear(); // Waffengeometrien sind zwischengespeichert und werden weiterverwendet
+      const sk = new Set();
+      root.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); if (o.skeleton) sk.add(o.skeleton); } });
+      for (const s of sk) s.dispose();
+      flash.material.dispose();
+    },
   };
   return ch;
 }

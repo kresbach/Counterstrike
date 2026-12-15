@@ -79,7 +79,7 @@
   /* Menüs */
   .screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(60, 40, 15, 0.75), rgba(0, 0, 0, 0.92)); z-index: 10; }
   .card { background: rgba(24, 18, 10, 0.92); border: 1px solid rgba(255, 220, 150, 0.3); border-radius: 10px; padding: 22px 34px; width: 680px; max-width: 94vw; max-height: 94vh; overflow-y: auto; }
-  .card h1 { margin: 0; font-size: 46px; letter-spacing: 6px; color: #e8b04a; text-shadow: 0 3px 0 #5a3a10; }
+  .card h1 { margin: 0; font-size: clamp(30px, 9vw, 46px); letter-spacing: clamp(2px, 1vw, 6px); color: #e8b04a; text-shadow: 0 3px 0 #5a3a10; }
   .card .sub { opacity: 0.75; margin-bottom: 18px; }
   .opt { margin: 9px 0; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .opt label { width: 150px; opacity: 0.85; }
@@ -88,6 +88,8 @@
   .btn.primary { background: #e8b04a; color: #1b1308; font-weight: bold; font-size: 20px; padding: 10px 30px; margin-top: 10px; }
   .keys { font-size: 12.5px; opacity: 0.75; line-height: 1.6; margin-top: 16px; columns: 2; }
   .keys b { color: #e8b04a; }
+  @media (max-height: 780px) { .card { padding: 14px 30px; } .card h1 { font-size: 38px; } .keys { margin-top: 8px; line-height: 1.45; } }
+  @media (max-width: 520px) { .keys { columns: 1; } }
   input[type=range] { width: 200px; }
 </style>
 </head>

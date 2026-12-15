@@ -30,8 +30,14 @@ function spatial(pos, ref = 8) {
   return { gain, pan, d };
 }
 
+// Begrenzung gleichzeitiger Stimmen: bei viel Feuer nicht hunderte WebAudio-Knoten erzeugen
+let voices = 0;
+const MAX_VOICES = 56;
+function voice(node) { voices++; node.onended = () => { voices--; }; }
+
 function out(pos, ref, vol) {
   const s = spatial(pos, ref);
+  if (s.gain * vol < 0.004 || (pos && voices > MAX_VOICES)) return { node: null, gain: s.gain * vol < 0.004 ? 0 : s.gain };
   const g = ctx.createGain();
   g.gain.value = s.gain * vol;
   if (ctx.createStereoPanner) {
@@ -43,6 +49,7 @@ function out(pos, ref, vol) {
 }
 
 function noise(dest, t0, dur, type, freq, q = 0.7, attack = 0.002, peak = 1, sweepTo = null) {
+  if (!dest) return;
   const src = ctx.createBufferSource();
   src.buffer = noiseBuf;
   src.playbackRate.value = 0.8 + Math.random() * 0.4;
@@ -55,9 +62,11 @@ function noise(dest, t0, dur, type, freq, q = 0.7, attack = 0.002, peak = 1, swe
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   src.connect(f); f.connect(g); g.connect(dest);
   src.start(t0, Math.random() * 1.5); src.stop(t0 + dur + 0.05);
+  voice(src);
 }
 
 function tone(dest, t0, dur, freq, type = 'sine', peak = 0.5, endFreq = null, attack = 0.003) {
+  if (!dest) return;
   const o = ctx.createOscillator();
   o.type = type; o.frequency.setValueAtTime(freq, t0);
   if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, t0 + dur);
@@ -67,6 +76,7 @@ function tone(dest, t0, dur, freq, type = 'sine', peak = 0.5, endFreq = null, at
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   o.connect(g); g.connect(dest);
   o.start(t0); o.stop(t0 + dur + 0.05);
+  voice(o);
 }
 
 export const Sound = {
