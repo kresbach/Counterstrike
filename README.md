@@ -22,10 +22,13 @@ Terroristen (T) gegen Antiterroreinheit (CT), gespielt mit Bots auf der eigenen 
 - Startzeit zum Waffenkauf im Menü einstellbar (3–20 s, Standard 10 s)
 - Bots in drei Stufen – Einfach, Mittel, Schwer – oder „Gemischt“ (jeder Bot mit eigener Stufe, sichtbar in der Punkteliste). Die Stufen unterscheiden sich in Reaktionszeit, Treffsicherheit, Kopfschüssen, Rückstoßkontrolle, Sichtfeld, Gehör, Ausweichen, Granateneinsatz und Kaufverhalten. Außerdem: Routenplanung (A*), Teamtaktik (Plätze halten, Rotieren, Bombe holen), Gehör, Granaten
 - Natürliche Bot-Bewegung: weich geschnittene Kurven, Abbremsen vor Ecken, ruhige Kopfbewegungen mit Blick in Laufrichtung und gelegentlichem Ecken-Checken, leises Gehen zur Halteposition, Gegenlenken beim Schießen; Animation mit verzögert folgendem Unterkörper, Trippelschritten beim Drehen, Körperneigung und Atmen
-- Radar, Killfeed, Punkteliste (Tab), Zuschauermodus nach dem Tod, Seitenwechsel nach 15 Runden, Sieg mit 16 Runden
+- Teamplay der Bots: Terroristen sammeln sich vor dem Bombenplatz, werfen Rauch- und Blendgranaten und stürmen gemeinsam; die Antiterroreinheit meldet Gegner per Funk, rotiert zum angegriffenen Platz, raucht Eingänge zu und holt den Platz nach dem Legen gemeinsam zurück (Rauch auf die Bombe). Granatwürfe werden mit derselben Physik vorausberechnet; Bots drehen sich von sichtbaren Blendgranaten weg
+- Funkmeldungen der eigenen Bots im HUD
+- Radar, Killfeed mit Waffensymbolen (Kopfschuss, Durchschuss), Punkteliste (Tab), Zuschauermodus nach dem Tod (Links-/Rechtsklick: Spieler wechseln, Leertaste: Verfolgerkamera), Seitenwechsel nach 15 Runden, Sieg mit 16 Runden
+- Raumklang: Hall je nach Umgebung (offen, Gasse, unter Dach), Schüsse hinter Wänden gedämpft
 - Alle Grafiken und Sounds werden prozedural erzeugt (keine externen Assets)
 - PBR-Grafik: prozedurale Texturen mit Normal-Maps, Himmel mit Wolken, Umgebungsreflexionen, weiche Schatten, Bloom, SMAA, auf „Ultra“ zusätzlich Umgebungsverdeckung (GTAO) und MSAA
-- Figuren mit Gelenkskelett und IK: Terroristen (Sturmhaube oder Kufiya, Tarnhose, Brustgeschirr) und Polizei-SEK (Helm mit Gehörschutz, Schutzbrille, Plattenträger mit „POLIZEI“-Aufnähern, Knieschoner)
+- Figuren mit Gelenkskelett und IK (je Figur wenige gehäutete Meshes für wenige Zeichenaufrufe), acht Terroristen- und sechs Polizei-Varianten, sichtbare Treffer an der Kleidung: Terroristen (Sturmhaube oder Kufiya, Tarnhose, Brustgeschirr) und Polizei-SEK (Helm mit Gehörschutz, Schutzbrille, Plattenträger mit „POLIZEI“-Aufnähern, Knieschoner)
 - Detaillierte Waffenmodelle mit beweglichen Teilen (Magazin, Spannhebel, Pumpe, Kammerstängel), Ego-Ansicht mit Händen, Hülsenauswurf und Nachladeanimationen
 - Verwitterung per Shader (Schmutz am Wandfuß, Laufspuren, großflächige Farbvariation), Sandverwehungen, Geröll und Kiesel, Farbkorrektur mit Vignette und Filmkorn, Gebrauchsspuren auf Waffen
 - Parallax Occlusion Mapping: Pflaster, Steine, Putz, Holz und Sand mit echter Tiefenwirkung; tiefe Fensterlaibungen
