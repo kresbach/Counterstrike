@@ -98,6 +98,10 @@
   @media (max-height: 780px) { .card { padding: 14px 30px; } .card h1 { font-size: 38px; } .keys { margin-top: 8px; line-height: 1.45; } }
   @media (max-width: 520px) { .keys { columns: 1; } }
   input[type=range] { width: 200px; }
+  #gpuNotice { position: fixed; left: 50%; top: 18px; transform: translate(-50%, -20px); max-width: min(640px, 90vw); padding: 10px 16px; background: rgba(20,16,12,0.88); color: #f0dfc0; border: 1px solid #c9973f; border-radius: 6px; font: 14px/1.4 system-ui, sans-serif; z-index: 10000; opacity: 0; pointer-events: none; transition: opacity .3s, transform .3s; }
+  #gpuNotice.show { opacity: 1; transform: translate(-50%, 0); }
+  .apinote { font-size: 12px; color: #d9a85a; margin: -4px 0 6px; min-height: 0; }
+  .apinote:empty { display: none; }
 </style>
 </head>
 <body>
@@ -148,6 +152,7 @@
     <div class="opt"><label>Grafik</label><div class="seg" id="optGfx"><button data-v="low">Schnell</button><button data-v="high" class="on">Schön</button><button data-v="ultra">Ultra</button></div></div>
     <div class="opt"><label>Auflösung</label><div class="seg" id="optRes"><button data-v="0" class="on">Auto</button><button data-v="1">100 %</button><button data-v="0.75">75 %</button><button data-v="0.5">50 %</button></div></div>
     <div class="opt"><label>Renderer</label><div class="seg" id="optApi"><button data-v="auto" class="on">Auto</button><button data-v="webgpu">WebGPU</button><button data-v="webgl">WebGL</button></div></div>
+    <div class="apinote" id="apiNote"></div>
     <div class="opt"><label>Leistungsanzeige</label><div class="seg" id="optFps"><button data-v="0" class="on">Aus</button><button data-v="1">An</button></div></div>
     <button class="btn primary" id="startBtn">Spiel starten</button>
     <div class="keys">

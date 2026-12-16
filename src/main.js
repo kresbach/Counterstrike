@@ -40,9 +40,24 @@ function requestLock() {
   } catch { try { canvas.requestPointerLock(); } catch { /* egal */ } }
 }
 
+function notice(text) {
+  let el = $('gpuNotice');
+  if (!el) { el = document.createElement('div'); el.id = 'gpuNotice'; document.body.appendChild(el); }
+  el.textContent = text; el.classList.add('show');
+  clearTimeout(notice.t); notice.t = setTimeout(() => el.classList.remove('show'), 12000);
+}
+// Hinweis im Menü, wenn WebGPU automatisch abgeschaltet wurde
+function apiNote() {
+  const f = localStorage.getItem('sandsturm-gpu-failed');
+  const el = $('apiNote');
+  if (el) el.textContent = f && opts.api === 'auto' ? 'WebGPU wurde hier automatisch abgeschaltet (' + f + '). Zum erneuten Versuch „WebGPU“ wählen.' : '';
+}
+apiNote();
+$('optApi').addEventListener('click', () => setTimeout(apiNote, 0));
+
 let texturesReady = false;
 let starting = false;
-async function startGame() {
+async function startGame(forceGL = false) {
   if (starting) return;
   starting = true;
   localStorage.setItem('sandsturm-opts', JSON.stringify(opts));
@@ -61,12 +76,24 @@ async function startGame() {
     // frische Zeichenfläche: ein Canvas kann nur einen Grafikkontext (WebGL oder WebGPU) haben
     const c2 = canvas.cloneNode(false); canvas.replaceWith(c2); canvas = c2; bindCanvas();
     const Q = opts.gfx === 'low' || opts.gfx === 'ultra' ? opts.gfx : 'high';
-    const gpu = opts.api === 'webgl' ? null : await createGpuRenderer(canvas, Q, opts.api === 'tsl-gl');
+    // „Auto“ nimmt WebGL, wenn WebGPU auf diesem Gerät schon einmal versagt hat
+    const failed = localStorage.getItem('sandsturm-gpu-failed');
+    const useGL = forceGL || opts.api === 'webgl' || (opts.api === 'auto' && failed);
+    const gpu = useGL ? null : await createGpuRenderer(canvas, Q, opts.api === 'tsl-gl');
     game = new Game(canvas, opts, gpu);
     if (gpu) { $('loadtxt').textContent = 'Shader werden übersetzt …'; await game.prewarmAsync(); }
   } finally { load.classList.add('hidden'); starting = false; }
   window.__game = game;
   game.onRequestLock = requestLock;
+  game.onGpuFail = (reason) => {
+    // WebGPU liefert kein brauchbares Bild: merken und sofort mit WebGL neu starten
+    localStorage.setItem('sandsturm-gpu-failed', reason);
+    console.warn('WebGPU abgeschaltet:', reason);
+    setTimeout(async () => {
+      await startGame(true);
+      notice('WebGPU lieferte auf diesem Gerät kein Bild (' + reason + '). Das Spiel läuft jetzt mit WebGL.');
+    }, 0);
+  };
   game.onGameOver = (title, text) => {
     document.exitPointerLock && document.exitPointerLock();
     $('goTitle').textContent = title; $('goText').textContent = text;

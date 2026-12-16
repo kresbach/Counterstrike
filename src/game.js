@@ -13,7 +13,7 @@ import { ViewModel, buildGun } from './guns.js';
 import { createSky, makeEnvironment, createLights, createComposer, createDust, SUN_DIR } from './env.js';
 import { setAnisotropy } from './textures.js';
 import { setRealismQuality } from './realism.js';
-import { createGpuPost } from './gpu.js';
+import { createGpuPost, watchGpu, checkFrame } from './gpu.js';
 import { buildWorld } from './world.js';
 import { Effects } from './effects.js';
 import { HUD } from './hud.js';
@@ -31,6 +31,7 @@ export class Game {
     this.now = 0;
     const Q = this.quality = opts.gfx === 'low' || opts.gfx === 'ultra' ? opts.gfx : 'high';
     this.gpu = !!gpuRenderer;
+    this.gpuWatch = this.gpu ? watchGpu(gpuRenderer) : null;
     this.renderer = gpuRenderer || new THREE.WebGLRenderer({ canvas, antialias: Q === 'low', powerPreference: 'high-performance', stencil: false });
     this.basePR = Math.min(devicePixelRatio, Q === 'ultra' ? 2 : Q === 'high' ? 1.25 : 1);
     // feste Renderauflösung (Menü) oder automatisch an die Bildrate angepasst
@@ -1201,6 +1202,25 @@ export class Game {
       }
     }
     this.mouseDX = 0; this.mouseDY = 0;
+    if (this.gpu) this.gpuSelfTest();
+  }
+
+  // WebGPU-Selbsttest in den ersten Sekunden: Fehler, Geräteverlust oder schwarzes Bild -> WebGL
+  gpuSelfTest() {
+    const w = this.gpuWatch;
+    if (this.gpuFailed) return;
+    let reason = w.lost ? 'GPU-Gerät verloren: ' + w.lost : w.errors.length ? w.errors[0] : null;
+    if (!reason && this.post && !this.gpuChecking && (this.frameNo === 30 || this.frameNo === 120 || this.frameNo === 400)) {
+      const rt = this.post.checkTarget;
+      if (rt) {
+        this.gpuChecking = true;
+        checkFrame(this.renderer, rt).then((r) => {
+          this.gpuChecking = false;
+          if (r && !this.gpuFailed && !this.over) { this.gpuFailed = true; this.onGpuFail && this.onGpuFail(r); }
+        });
+      }
+    }
+    if (reason) { this.gpuFailed = true; this.onGpuFail && this.onGpuFail(reason); }
   }
 
   lockPointer() { this.onRequestLock && this.onRequestLock(); }

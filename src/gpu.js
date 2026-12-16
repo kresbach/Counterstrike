@@ -11,6 +11,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 
+
 // ---------------- Renderer ----------------
 export function gpuAvailable() { return typeof navigator !== 'undefined' && !!navigator.gpu; }
 
@@ -265,6 +266,7 @@ export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, qualit
   const v = new THREE.Vector3(), f = new THREE.Vector3();
   return {
     post, vmOn, gpu: true, sharp, baseSharp: sharp.value,
+    get checkTarget() { return aa.renderTarget || null; },
     render(showVm) {
       vmOn.value = showVm ? 1 : 0;
       vmScene.visible = showVm;
@@ -283,4 +285,51 @@ export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, qualit
       aspect.value = w / h;
     },
   };
+}
+
+// ---------------- Selbsttest ----------------
+// Sammelt GPU-Fehler und Geräteverlust, damit das Spiel bei Problemen automatisch auf WebGL umschalten kann.
+export function watchGpu(renderer) {
+  const st = { errors: [], lost: null };
+  const dev = renderer.backend && renderer.backend.device;
+  if (dev) {
+    dev.addEventListener('uncapturederror', (e) => {
+      if (st.errors.length < 5) st.errors.push(String((e.error && e.error.message) || e.error || 'Fehler').split('\n')[0].slice(0, 160));
+    });
+    dev.lost.then((i) => { st.lost = (i && (i.message || i.reason)) || 'unbekannt'; });
+  }
+  return st;
+}
+
+const half = (h) => {
+  const sg = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, f = h & 1023;
+  return e === 0 ? sg * f * 2 ** -24 : e === 31 ? NaN : sg * (1 + f / 1024) * 2 ** (e - 15);
+};
+
+// Liest die Bildmitte zurück: null = Bild in Ordnung, sonst Grund des Problems
+export async function checkFrame(renderer, rt) {
+  if (!rt || !rt.width) return null;
+  const w = Math.min(32, rt.width), h = Math.min(32, rt.height);
+  const x = (rt.width - w) >> 1, y = (rt.height - h) >> 1;
+  let data;
+  try {
+    data = await Promise.race([
+      renderer.readRenderTargetPixelsAsync(rt, x, y, w, h),
+      new Promise((r) => setTimeout(() => r('timeout'), 10000)),
+    ]);
+  } catch (e) { return null; }
+  if (data === 'timeout') return 'GPU antwortet nicht (Bild eingefroren)';
+  if (!data || !data.length) return null;
+  const isHalf = data instanceof Uint16Array, scale = data instanceof Uint8Array ? 255 : 1;
+  let sum = 0, bad = 0, n = 0;
+  for (let i = 0; i + 2 < data.length; i += 4) {
+    for (let c = 0; c < 3; c++) {
+      const v = isHalf ? half(data[i + c]) : data[i + c] / scale;
+      if (!(v >= 0 && v < 1e4)) bad++; else sum += v;
+      n++;
+    }
+  }
+  if (bad > n / 8) return 'ungültige Bildwerte';
+  if (sum / n < 0.004) return 'Bild bleibt schwarz';
+  return null;
 }
