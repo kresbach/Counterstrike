@@ -92,13 +92,18 @@ export function createLights(scene, quality) {
   scene.add(bounce);
   return {
     hemi, sun, bounce,
+    // Schattenkamera folgt dem Spieler in groben Schritten (ganze Texel gegen Flimmern, ~3 m):
+    // so bleibt die Schattenkarte meist gültig und muss nur selten neu gezeichnet werden.
+    // Rückgabe: true, wenn sich die Schattenkamera bewegt hat
     follow(pos) {
-      // Schattenkamera folgt dem Spieler (auf Texel gerastert gegen Flimmern)
       const texel = (ext * 2) / size;
-      const x = Math.round(pos.x / texel) * texel, z = Math.round(pos.z / texel) * texel;
+      const step = texel * Math.round(3 / texel);
+      const x = Math.round(pos.x / step) * step, z = Math.round(pos.z / step) * step;
+      if (sun.target.position.x === x && sun.target.position.z === z && sun.target.position.y === 0) return false;
       sun.target.position.set(x, 0, z);
       sun.position.set(x + SUN_DIR.x * 120, SUN_DIR.y * 120, z + SUN_DIR.z * 120);
       sun.target.updateMatrixWorld();
+      return true;
     },
   };
 }
@@ -111,7 +116,8 @@ export function createComposer(renderer, scene, camera, vmScene, vmCamera, quali
   composer.addPass(main);
   let gtao = null;
   // Umgebungsverdeckung nur auf „Ultra“ (kostet viel Leistung)
-  const aoScale = 1;
+  // halbe Auflösung: kaum sichtbarer Unterschied, aber nur ein Viertel der Rechenarbeit
+  const aoScale = 0.5;
   if (quality === 'ultra') {
     gtao = new GTAOPass(scene, camera, size.x * aoScale, size.y * aoScale);
     gtao.output = GTAOPass.OUTPUT.Default;

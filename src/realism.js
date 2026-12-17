@@ -3,14 +3,11 @@
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { weatherNodes } from './gpu.js';
+import { noiseTexture, NOISE_GLSL } from './noise.js';
 
 const NOISE = `
 varying vec3 vWPos;
-float rh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float rn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(rh(i), rh(i + vec2(1.0, 0.0)), u.x), mix(rh(i + vec2(0.0, 1.0)), rh(i + vec2(1.0, 1.0)), u.x), u.y); }
-float rf(vec2 p){ return rn(p) * 0.5 + rn(p * 2.03 + 7.1) * 0.25 + rn(p * 4.07 + 3.3) * 0.125 + rn(p * 8.13 + 1.7) * 0.0625; }
-`;
+` + NOISE_GLSL;
 
 const WALL = `
   {
@@ -133,6 +130,7 @@ export function weather(mat, kind = 'generic', pom = null) {
   }`);
     const look = kind === 'wall' ? WALL : kind === 'ground' ? GROUND : GENERIC;
     let fs = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + NOISE + (usePom ? '\nuniform sampler2D pomHeight; uniform float pomDepth;' : ''));
+    sh.uniforms.noiseTex = { value: noiseTexture() };
     if (usePom) {
       Object.assign(sh.uniforms, mat.userData.pomUniforms);
       const mapCode = THREE.ShaderChunk.map_fragment.replaceAll('vMapUv', 'pomUv');
@@ -149,7 +147,7 @@ export function weather(mat, kind = 'generic', pom = null) {
   };
   mat.customProgramCacheKey = () => 'weather-' + kind + (usePom ? '-pom' : '');
   // dieselbe Verwitterung als Node-Shader für den WebGPU-Renderer (von WebGL ignoriert)
-  weatherNodes(mat, kind, usePom ? pom : null);
+  weatherNodes(mat, kind);
   mat.needsUpdate = true;
   return mat;
 }

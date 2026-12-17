@@ -10,6 +10,7 @@ import {
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
+import { noiseTexture } from './noise.js';
 
 
 // ---------------- Renderer ----------------
@@ -26,12 +27,10 @@ export async function createGpuRenderer(canvas, Q, forceWebGL = false) {
 
 // ---------------- Rauschen ----------------
 const rh = (p) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453));
-const rn = Fn(([p]) => {
-  const i = floor(p), f = fract(p);
-  const u = f.mul(f).mul(f.mul(-2).add(3));
-  return mix(mix(rh(i), rh(i.add(vec2(1, 0))), u.x), mix(rh(i.add(vec2(0, 1))), rh(i.add(vec2(1, 1))), u.x), u.y);
-});
-const rf = Fn(([p]) => rn(p).mul(0.5).add(rn(p.mul(2.03).add(7.1)).mul(0.25)).add(rn(p.mul(4.07).add(3.3)).mul(0.125)).add(rn(p.mul(8.13).add(1.7)).mul(0.0625)));
+// Rauschen aus vorberechneter Textur (siehe noise.js)
+const NT = texture(noiseTexture());
+const rn = (p) => NT.uv(p.add(0.5).div(256)).r;
+const rf = (p) => NT.uv(p.div(32)).g;
 
 // Verwitterung (wie realism.js, GLSL) als Farb-Multiplikator
 function lookNode(kind, base) {
@@ -69,72 +68,13 @@ function lookNode(kind, base) {
   return base.mul(mix(0.86, 1.08, macro));
 }
 
-// Parallax-Occlusion-Mapping über Bildschirmableitungen (Tangentenraum ohne Tangenten)
-function pomNodes(mat, heightTex, depth) {
-  const depthU = uniform(depth);
-  const out = Fn(() => {
-    const uv0 = uv().toVar();
-    const res = vec3(uv0, 1).toVar(); // xy: verschobene UV, z: Verdeckungsabdunklung
-    const Vw = cameraPosition.sub(positionWorld);
-    const dist = length(Vw);
-    const fade = float(1).sub(smoothstep(9, 22, dist));
-    const dp1 = positionWorld.dFdx(), dp2 = positionWorld.dFdy();
-    const duv1 = uv0.dFdx(), duv2 = uv0.dFdy();
-    const nc = cross(dp1, dp2);
-    If(fade.greaterThan(0).and(dot(nc, nc).greaterThan(1e-16)), () => {
-      const V = Vw.div(dist);
-      const N = normalize(nc).toVar();
-      If(dot(N, V).lessThan(0), () => { N.assign(N.negate()); });
-      const dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
-      const det = dot(dp1, dp2perp);
-      If(abs(det).greaterThan(1e-14), () => {
-        const gu = dp2perp.mul(duv1.x).add(dp1perp.mul(duv2.x)).div(det);
-        const gv = dp2perp.mul(duv1.y).add(dp1perp.mul(duv2.y)).div(det);
-        const vn = max(dot(V, N), 0.18);
-        const offMax = vec2(dot(gu, V.negate()), dot(gv, V.negate())).mul(depthU.mul(fade).div(vn));
-        const L = mix(12, 6, vn);
-        const dl = float(1).div(L);
-        const dOff = offMax.mul(dl);
-        const p = uv0.toVar();
-        const cd = float(0).toVar();
-        const hd = float(1).sub(texture(heightTex, p).grad(duv1, duv2).r).toVar();
-        Loop(12, ({ i }) => {
-          If(cd.greaterThanEqual(hd).or(float(i).greaterThanEqual(L)), () => { Break(); });
-          p.addAssign(dOff); cd.addAssign(dl);
-          hd.assign(float(1).sub(texture(heightTex, p).grad(duv1, duv2).r));
-        });
-        const prev = p.sub(dOff);
-        const after = hd.sub(cd);
-        const before = float(1).sub(texture(heightTex, prev).grad(duv1, duv2).r).sub(cd.sub(dl));
-        const den = after.sub(before);
-        const wgt = clamp(after.div(max(abs(den), 1e-5).mul(den.greaterThanEqual(0).select(1, -1))), 0, 1);
-        const fin = mix(p, prev, wgt);
-        const aoV = float(1).sub(float(1).sub(texture(heightTex, fin).grad(duv1, duv2).r).mul(0.35).mul(fade));
-        res.assign(vec3(fin, aoV));
-      });
-    });
-    return res;
-  })().toVar('pomRes');
-  return out;
-}
-
-const NORMAL_FADE = (n) => normalize(mix(n, normalView, smoothstep(14, 55, length(cameraPosition.sub(positionWorld))).mul(0.75)));
-
-// Node-Fassung der Verwitterung an ein (Standard-)Material hängen
-export function weatherNodes(mat, kind, pom) {
-  const usePom = !!(pom && pom.tex && mat.map);
-  if (usePom) {
-    const pr = pomNodes(mat, pom.tex, pom.depth);
-    const col = texture(mat.map, pr.xy).mul(uniform(mat.color));
-    mat.colorNode = vec4(lookNode(kind, col.rgb.mul(pr.z)), 1);
-    if (mat.normalMap) {
-      const nuv = pr.xy;
-      mat.normalNode = NORMAL_FADE(normalMap(texture(mat.normalMap, nuv), uniform(mat.normalScale)));
-    }
-  } else {
-    mat.colorNode = vec4(lookNode(kind, materialColor.rgb), materialColor.a);
-    if (mat.normalMap) mat.normalNode = NORMAL_FADE(normalMap(texture(mat.normalMap), uniform(mat.normalScale)));
-  }
+// Node-Fassung der Verwitterung an ein (Standard-)Material hängen.
+// Ohne Parallax-Mapping: in three r170 bringt der WebGPU-Pfad bei mehreren eigenen Texturknoten
+// in einem Shader die Texturplätze durcheinander (Höhenkarte statt Farbtextur). Farbe, Normalen und
+// Rauheit laufen daher über die Materialreferenzen (materialColor usw.), die je Material korrekt
+// gebunden werden; das spart zudem die teure Parallax-Schleife.
+export function weatherNodes(mat, kind) {
+  mat.colorNode = vec4(lookNode(kind, materialColor.rgb), materialColor.a);
   if (kind === 'ground') {
     const wet = smoothstep(0.55, 0.75, rf(positionWorld.xz.mul(0.16).add(13)));
     mat.roughnessNode = clamp(materialRoughness.sub(wet.mul(0.18)), 0.05, 1);
@@ -193,6 +133,12 @@ export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, qualit
   if (quality === 'ultra') {
     aoNode = ao(depth, null, camera);
     aoNode.radius.value = 0.9; aoNode.distanceExponent.value = 1.6; aoNode.thickness.value = 2.0; aoNode.scale.value = 1.15;
+    // in halber Auflösung berechnen (ein Viertel der Arbeit), weich auf volle Größe gefiltert
+    aoNode.setSize = function (w, h) {
+      const W = Math.max(1, Math.round(w / 2)), H = Math.max(1, Math.round(h / 2));
+      this.resolution.value.set(W, H);
+      this._aoRenderTarget.setSize(W, H);
+    };
     col = vec4(col.rgb.mul(aoNode.getTextureNode().r), 1);
   }
   // Ego-Waffe als eigener Durchgang (eigene Kamera), per Deckkraft darübergelegt

@@ -45,7 +45,8 @@ export class Game {
     this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = Q !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.shadowMap.autoUpdate = Q !== 'high';
+    // Schatten-Cache: nur neu zeichnen, wenn sich die Schattenkamera oder ein nahes Objekt bewegt hat
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.autoClear = false;
     setAnisotropy(Q === 'low' ? 2 : Math.min(16, this.gpu ? this.renderer.getMaxAnisotropy() : this.renderer.capabilities.getMaxAnisotropy()));
     setRealismQuality(Q);
@@ -66,7 +67,8 @@ export class Game {
     this.effects.camPos = this.camera.position;
     this.viewmodel = new ViewModel();
     this.viewmodel.setEnvironment(this.scene.environment);
-    if (this.gpu && Q === 'high') this.lights.sun.shadow.autoUpdate = false;
+    if (this.gpu) this.lights.sun.shadow.autoUpdate = false;
+    this.shadowSig = null; this.shadowAt = -1; this.shadowFrame = -9;
     this.post = Q === 'low' || this.gpu ? null : createComposer(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q, this.sky);
     this.hud = new HUD(this);
     this.entities = [];
@@ -154,6 +156,7 @@ export class Game {
   async prewarmAsync() {
     const hidden = [];
     this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    this.lights.sun.shadow.needsUpdate = true;
     try {
       // (compileAsync von three r170 scheitert an transparenten Objekten: stattdessen einmal zeichnen)
       if (this.post) this.post.render(true);
@@ -1157,7 +1160,7 @@ export class Game {
       e.model.root.visible = e !== v || this.thirdPerson();
     }
     this.frameNo = (this.frameNo || 0) + 1;
-    this.lights.follow(cam.position);
+    const lightMoved = this.lights.follow(cam.position);
     if (this.dust) this.dust.update(dt, cam.position, this.now);
     this.sky.position.copy(cam.position);
     this.sky.material.uniforms.time.value = this.now;
@@ -1181,11 +1184,7 @@ export class Game {
       this.viewmodel.setWeapon(v);
       this.viewmodel.update(dt, v, this.now, this.mouseDX, this.mouseDY);
     }
-    // Schatten auf „Schön“ nur jedes zweite Bild neu berechnen
-    if (this.quality === 'high') {
-      if (this.gpu) { if (this.frameNo % 2 === 0) this.lights.sun.shadow.needsUpdate = true; }
-      else this.renderer.shadowMap.needsUpdate = this.frameNo % 2 === 0;
-    }
+    this.updateShadowCache(lightMoved);
     this.adaptResolution(dt);
     if (this.post && this.post.gpu) {
       this.post.render(showVm);
@@ -1203,6 +1202,33 @@ export class Game {
     }
     this.mouseDX = 0; this.mouseDY = 0;
     if (this.gpu) this.gpuSelfTest();
+  }
+
+  // Schatten-Cache: Gebäude werfen immer dieselben Schatten. Die Schattenkarte wird daher nur neu
+  // gezeichnet, wenn die (grob gerasterte) Schattenkamera weiterwandert oder sich ein nahes,
+  // schattenwerfendes Objekt (Figur, Granate, fallende Waffe) bewegt hat.
+  updateShadowCache(lightMoved) {
+    if (this.quality === 'low') return;
+    let sig = 0, n = 0;
+    const q = (v) => Math.round(v * 40); // 2,5 cm / ~1,5°
+    for (const e of this.entities) {
+      if (!e.model.shadowOn || !e.model.root.visible) continue;
+      n++;
+      sig = (sig * 31 + q(e.pos.x) * 7 + q(e.pos.y) * 13 + q(e.pos.z) * 17 + q(e.yaw) * 3 + q(e.pitch) + q(e.crouchAmt) * 5 + (e.alive ? 1 : 2)) | 0;
+    }
+    for (const g of this.grenades) if (g.mesh) { n++; sig = (sig * 31 + q(g.mesh.position.x) + q(g.mesh.position.y) * 3 + q(g.mesh.position.z) * 5) | 0; }
+    for (const d of this.drops) if (!d.rest) { n++; sig = (sig * 31 + q(d.pos.x) + q(d.pos.y) * 3 + q(d.pos.z) * 5) | 0; }
+    sig = (sig * 31 + n) | 0;
+    // nahe Figuren bewegen auch im Stand Arme und Oberkörper: dann wenigstens 8-mal je Sekunde auffrischen
+    const idleRefresh = n > 0 && this.now - this.shadowAt > 0.125;
+    // „Schön“: höchstens jedes zweite Bild (30 Hz), „Ultra“: jedes Bild
+    const minGap = this.quality === 'high' ? 2 : 1;
+    const dirty = lightMoved || sig !== this.shadowSig || idleRefresh || this.shadowAt < 0;
+    if (!dirty || this.frameNo - this.shadowFrame < minGap && !lightMoved) return;
+    this.shadowSig = sig; this.shadowAt = this.now; this.shadowFrame = this.frameNo;
+    if (this.gpu) this.lights.sun.shadow.needsUpdate = true;
+    else this.renderer.shadowMap.needsUpdate = true;
+    this.shadowUpdates = (this.shadowUpdates || 0) + 1;
   }
 
   // WebGPU-Selbsttest in den ersten Sekunden: Fehler, Geräteverlust oder schwarzes Bild -> WebGL
