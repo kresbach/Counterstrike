@@ -578,7 +578,181 @@ const ZITADELLE = {
   },
 };
 
-export const MAPS = { oase: OASE, altstadt: ALTSTADT, borgo: BORGO, tempel: TEMPEL, werft: WERFT, zitadelle: ZITADELLE };
+
+// ============== Karte 7: „Bergdorf“ (Alpendorf im Schnee) ==============
+// Eigenes Layout: Dorfplatz in der Mitte, Sägewerk (A) im Nordosten über den langen Hohlweg oder
+// durch die überdachte Scheune, Berghütte (B) im Nordwesten über den Waldweg oder den Hüttenpfad.
+const BERGDORF = {
+  id: 'bergdorf', name: 'Bergdorf', theme: 'schnee', fog: [0xdfe6ee, 0.0042],
+  build() {
+    rect(22, 54, 16, 8);   // T-Spawn (Talstation)
+    rect(24, 3, 12, 8);    // CT-Spawn (Kapelle)
+    rect(40, 6, 15, 14);   // Bombenplatz A (Sägewerk)
+    rect(5, 6, 15, 13);    // Bombenplatz B (Berghütte)
+    rect(38, 56, 12, 4);   // T -> Hohlweg
+    rect(48, 22, 5, 38);   // Hohlweg
+    rect(46, 20, 7, 2);    // Hohlweg -> A
+    rect(28, 36, 4, 18);   // Dorfstraße
+    rect(22, 26, 16, 10);  // Dorfplatz
+    rect(38, 28, 6, 4);    // Scheunentor
+    rect(40, 20, 4, 8);    // Scheune (überdacht)
+    rect(28, 11, 4, 15);   // Kirchgasse
+    rect(36, 6, 4, 4);     // CT -> A
+    rect(19, 7, 5, 3);     // CT -> B
+    rect(10, 54, 12, 5);   // Holzlager
+    rect(6, 24, 5, 34);    // Waldweg
+    rect(5, 19, 8, 5);     // B-Zugang
+    rect(11, 30, 11, 4);   // Brückengasse
+    rect(16, 19, 4, 11);   // Hüttenpfad
+    rect(51, 8, 3, 4, 'p'); // Laderampe am Sägewerk
+    setMany([[48, 40], [49, 40], [52, 40]], 'D');
+    setMany([[28, 19], [31, 19]], 'D');
+    // Holzstapel (hoch), Kisten, Fässer, Sandsäcke
+    setMany([[44, 10], [45, 10], [44, 11], [10, 10], [11, 10], [10, 11], [33, 27], [50, 26], [8, 32], [30, 59], [33, 9], [17, 24]], 'C');
+    setMany([[48, 14], [49, 14], [42, 8], [52, 17], [7, 8], [15, 14], [16, 14], [13, 7], [25, 28], [34, 33], [30, 30], [51, 30], [49, 47], [7, 40], [9, 48], [24, 56], [35, 60], [25, 5], [13, 31], [42, 29]], 'c');
+    setMany([[53, 7], [5, 17], [37, 31], [22, 57]], 'b');
+    setMany([[46, 18], [47, 18], [11, 17], [12, 17], [29, 33], [30, 33]], 'S');
+    // verschneite Felder mit Tannen hinter niedrigen Mauern
+    rect(33, 40, 12, 9, 'g'); setMany([[32, 41], [32, 42], [32, 43], [32, 44], [32, 45], [32, 46], [32, 47]], 'w');
+    rect(13, 38, 14, 11, 'g'); setMany([[27, 40], [27, 41], [27, 42], [27, 43], [27, 44], [27, 45], [27, 46]], 'w');
+    roofRect(40, 20, 4, 8);
+  },
+  sites: { A: [41, 7, 53, 18, [46, 13]], B: [6, 7, 18, 17, [11, 13]] },
+  buy: { T: [22, 53, 38, 62], CT: [23, 2, 36, 11] },
+  spawns: { T: [23, 55, 36, 60], CT: [25, 4, 34, 9] },
+  routes: {
+    A: [[[42, 57], [50, 50], [50, 32], [50, 23]], [[30, 45], [30, 37], [36, 30], [41, 29], [42, 22]]],
+    B: [[[16, 56], [8, 50], [8, 30], [8, 25], [8, 20]], [[30, 45], [30, 37], [24, 31], [18, 31], [18, 24], [17, 20]]],
+  },
+  ctHolds: {
+    A: [[[44, 8], [50, 22]], [[52, 10], [50, 21]], [[48, 12], [42, 20]], [[42, 15], [42, 22]]],
+    B: [[[9, 9], [8, 22]], [[16, 9], [17, 21]], [[6, 15], [8, 23]], [[14, 12], [17, 20]]],
+    MID: [[[30, 13], [30, 26]], [[26, 8], [29, 20]]],
+  },
+  tHolds: {
+    A: [[[41, 7], [37, 8]], [[53, 16], [50, 22]], [[47, 9], [38, 8]], [[44, 17], [42, 22]]],
+    B: [[[6, 7], [20, 8]], [[17, 16], [21, 8]], [[10, 15], [8, 22]], [[13, 8], [21, 8]]],
+  },
+  paved: (cx, cz) => inR(cx, cz, 22, 26, 37, 35) || inR(cx, cz, 28, 11, 31, 25) || inR(cx, cz, 24, 3, 35, 10),
+  concrete: () => false,
+  flag: (cx, cz) => inR(cx, cz, 51, 8, 53, 11),
+  beamAlongX: () => false,
+  lamps: [[42, 22], [42, 26]],
+  lintels: [],
+  gardens: [[33, 40, 12, 9], [13, 38, 14, 11]],
+  signs: [
+    ['A →', '#c23020', 71, 2.2, 108.02, 0], ['← B', '#c23020', 49, 2.2, 108.02, 0],
+    ['A', '#c23020', 79.98, 2.6, 26, -Math.PI / 2, 1.6, 1.6], ['B', '#c23020', 40.02, 2.6, 24, Math.PI / 2, 1.6, 1.6],
+    ['GASTHOF', '#7a2a1a', 48, 2.6, 52.02, 0, 3.2, 1.4], ['SÄGEWERK', '#5a3a1a', 110.02, 2.8, 28, Math.PI / 2, 3.4, 1.3],
+  ],
+  loc(cx, cz) {
+    if (cz >= 54 && cx >= 22 && cx < 38) return 'T-Spawn (Talstation)';
+    if (cz <= 10 && cx >= 24 && cx < 36) return 'CT-Spawn (Kapelle)';
+    if (cx >= 48 && cz >= 22) return 'Hohlweg';
+    if (cx >= 38 && cz >= 55) return 'Weg zum Hohlweg';
+    if (cx >= 40 && cx <= 43 && cz >= 20 && cz <= 27) return 'Scheune';
+    if (cx >= 38 && cx <= 43 && cz >= 28 && cz <= 31) return 'Scheunentor';
+    if (cx >= 28 && cx <= 31 && cz >= 36) return 'Dorfstraße';
+    if (cx >= 22 && cx <= 37 && cz >= 26 && cz <= 35) return 'Dorfplatz';
+    if (cx >= 28 && cx <= 31 && cz >= 11 && cz <= 25) return 'Kirchgasse';
+    if (cx >= 16 && cx <= 19 && cz >= 19 && cz <= 29) return 'Hüttenpfad';
+    if (cx >= 11 && cx <= 21 && cz >= 30 && cz <= 33) return 'Brückengasse';
+    if (cx <= 10 && cz >= 24) return 'Waldweg';
+    if (cz >= 54 && cx < 22) return 'Holzlager';
+    if (cx <= 12 && cz >= 19 && cz <= 23) return 'B-Zugang';
+    if (cx >= 36 && cx <= 39 && cz <= 9) return 'Kapellenweg';
+    if (cx >= 19 && cx <= 23 && cz <= 9) return 'Friedhofsweg';
+    return '';
+  },
+};
+
+// ============== Karte 8: „Bahnhof“ (Stadtbahnhof mit Gleisfeld) ==============
+// Eigenes Layout: offenes Gleisfeld mit Güterwagen in der Mitte, Güterbahnhof (A) im Osten über die
+// Ladestraße oder das Stellwerk, Bahnhofshalle (B) im Westen über das Westgleis oder das Hallentor.
+// Von T aus führt eine überdachte Unterführung auf das Gleisfeld.
+const BAHNHOF = {
+  id: 'bahnhof', name: 'Bahnhof', theme: 'bahnhof', fog: [0xbcc0c4, 0.0036],
+  build() {
+    rect(22, 54, 16, 8);   // T-Spawn (Busdepot)
+    rect(24, 3, 12, 8);    // CT-Spawn (Vorplatz)
+    rect(40, 8, 15, 14);   // Bombenplatz A (Güterbahnhof)
+    rect(4, 10, 16, 14);   // Bombenplatz B (Bahnhofshalle)
+    rect(14, 26, 34, 10);  // Gleisfeld
+    rect(38, 56, 12, 4);   // T -> Ladestraße
+    rect(50, 22, 4, 38);   // Ladestraße
+    rect(28, 36, 4, 18);   // Unterführung
+    rect(42, 22, 4, 4);    // Stellwerk
+    rect(14, 24, 4, 2);    // Hallentor
+    rect(10, 54, 12, 5);   // Busbahnhof
+    rect(6, 24, 5, 34);    // Westgleis
+    rect(28, 11, 4, 15);   // Bahnhofstraße
+    rect(36, 6, 4, 4);     // CT -> A
+    rect(19, 6, 5, 4);     // CT -> B
+    rect(5, 11, 14, 2, 'p'); // Bahnsteig 1
+    rect(5, 20, 14, 2, 'p'); // Bahnsteig 2
+    rect(51, 10, 3, 5, 'p'); // Laderampe
+    setMany([[50, 40], [53, 40]], 'D');
+    setMany([[6, 40], [7, 40], [10, 40]], 'D');
+    // Güterwagen (hoch, lange Reihen), Kisten, Fässer, Sandsäcke
+    setMany([[18, 28], [19, 28], [20, 28], [21, 28], [34, 28], [35, 28], [36, 28], [37, 28], [24, 31], [25, 31], [26, 31], [40, 31], [41, 31], [42, 31], [43, 31],
+      [16, 34], [17, 34], [18, 34], [36, 34], [37, 34], [38, 34], [39, 34]], 'C');
+    setMany([[43, 12], [44, 12], [45, 12], [46, 12], [48, 17], [49, 17], [50, 17], [7, 17], [8, 17], [9, 17]], 'C');
+    setMany([[44, 29], [21, 32], [31, 27], [42, 20], [53, 9], [47, 13], [14, 15], [15, 15], [25, 56], [35, 59], [8, 46], [51, 33], [26, 5], [33, 4]], 'c');
+    setMany([[46, 33], [15, 27], [53, 21], [4, 22], [30, 58]], 'b');
+    setMany([[33, 30], [33, 31], [11, 18], [12, 18], [29, 37], [30, 37]], 'S');
+    roofRect(4, 10, 16, 14); roofRect(28, 40, 4, 14);
+  },
+  sites: { A: [41, 9, 53, 20, [46, 15]], B: [5, 13, 18, 19, [12, 15]] },
+  buy: { T: [22, 53, 38, 62], CT: [23, 2, 36, 11] },
+  spawns: { T: [23, 55, 36, 60], CT: [25, 4, 34, 9] },
+  routes: {
+    A: [[[42, 57], [51, 50], [51, 32], [51, 24]], [[30, 48], [30, 38], [33, 33], [44, 27], [44, 23]]],
+    B: [[[16, 56], [8, 50], [8, 32], [8, 26], [8, 22]], [[30, 48], [30, 38], [26, 33], [16, 30], [15, 26], [15, 23]]],
+  },
+  ctHolds: {
+    A: [[[44, 10], [51, 23]], [[52, 12], [51, 22]], [[48, 15], [44, 23]], [[42, 18], [44, 24]]],
+    B: [[[9, 14], [8, 23]], [[17, 13], [15, 23]], [[6, 18], [8, 24]], [[13, 17], [15, 24]]],
+    MID: [[[30, 14], [30, 27]], [[26, 9], [30, 22]]],
+  },
+  tHolds: {
+    A: [[[41, 9], [37, 8]], [[53, 19], [51, 24]], [[47, 10], [38, 8]], [[44, 19], [44, 24]]],
+    B: [[[5, 14], [20, 8]], [[17, 18], [21, 8]], [[10, 19], [8, 24]], [[13, 13], [21, 8]]],
+  },
+  paved: (cx, cz) => inR(cx, cz, 24, 3, 35, 10) || inR(cx, cz, 28, 11, 31, 25),
+  concrete: (cx, cz) => inR(cx, cz, 4, 10, 19, 23) || inR(cx, cz, 40, 8, 54, 21) || inR(cx, cz, 22, 54, 37, 61),
+  ballast: (cx, cz) => inR(cx, cz, 14, 26, 47, 35) || inR(cx, cz, 5, 13, 18, 19),
+  flag: () => false,
+  beamAlongX: (cx, cz) => cx < 20,
+  rails: [[14, 28, 47], [14, 31, 47], [14, 34, 47], [5, 14, 18], [5, 17, 18]],
+  wires: [[18, 26, 35], [26, 26, 35], [34, 26, 35], [42, 26, 35]],
+  lamps: [[8, 12.5], [14, 12.5], [8, 20.5], [14, 20.5], [30, 44], [30, 50]],
+  lintels: [],
+  gardens: [],
+  signs: [
+    ['A →', '#e8c020', 71, 2.2, 108.02, 0], ['← B', '#e8c020', 49, 2.2, 108.02, 0],
+    ['A', '#e8c020', 79.98, 2.6, 30, -Math.PI / 2, 1.6, 1.6], ['B', '#e8c020', 40.02, 2.6, 32, Math.PI / 2, 1.6, 1.6],
+    ['GLEIS 1', '#1d4f91', 20, 2.4, 20.02, 0, 3, 1.1], ['BAHNHOF', '#1d4f91', 52, 3.0, 21.98, Math.PI, 3.6, 1.4],
+    ['GÜTERBAHNHOF', '#e8c020', 100, 2.8, 16.02, 0, 4.2, 1.3],
+  ],
+  loc(cx, cz) {
+    if (cz >= 54 && cx >= 22 && cx < 38) return 'T-Spawn (Busdepot)';
+    if (cz <= 10 && cx >= 24 && cx < 36) return 'CT-Spawn (Vorplatz)';
+    if (cx >= 50 && cz >= 22) return 'Ladestraße';
+    if (cx >= 38 && cz >= 55) return 'Weg zur Ladestraße';
+    if (cx >= 28 && cx <= 31 && cz >= 36) return 'Unterführung';
+    if (cx >= 14 && cx <= 47 && cz >= 26 && cz <= 35) return 'Gleisfeld';
+    if (cx >= 42 && cx <= 45 && cz >= 22 && cz <= 25) return 'Stellwerk';
+    if (cx >= 14 && cx <= 17 && cz >= 24 && cz <= 25) return 'Hallentor';
+    if (cx >= 28 && cx <= 31 && cz >= 11 && cz <= 25) return 'Bahnhofstraße';
+    if (cx <= 10 && cz >= 24) return 'Westgleis';
+    if (cz >= 54 && cx < 22) return 'Busbahnhof';
+    if (cx >= 36 && cx <= 39 && cz <= 9) return 'Postweg';
+    if (cx >= 19 && cx <= 23 && cz <= 9) return 'Nordeingang';
+    return '';
+  },
+};
+
+export const MAPS = { oase: OASE, altstadt: ALTSTADT, borgo: BORGO, tempel: TEMPEL, werft: WERFT, zitadelle: ZITADELLE, bergdorf: BERGDORF, bahnhof: BAHNHOF };
 
 function hsh(x, z) { let h = (Math.imul(x, 374761393) + Math.imul(z, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
 export const cellCenter = (cx, cz) => ({ x: (cx + 0.5) * CELL, z: (cz + 0.5) * CELL });

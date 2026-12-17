@@ -226,6 +226,17 @@ export const Sound = {
       noise(o.node, t, 0.1, 'bandpass', 1800, 3, 0.002, 0.8);
     }
   },
+  // eigener Treffer: kurzes Klicken, Kopfschuss heller „Ping“, Tötung tiefer Nachklang
+  hitConfirm(headshot, killed, helmet) {
+    if (!ctx) return;
+    const o = out(null, 1, 0.45);
+    const t = ctx.currentTime;
+    if (headshot) {
+      tone(o.node, t, 0.16, helmet ? 2400 : 1750, 'sine', 0.55, helmet ? 2300 : 1650);
+      tone(o.node, t + 0.012, 0.12, helmet ? 3600 : 2600, 'triangle', 0.25, helmet ? 3400 : 2500);
+    } else noise(o.node, t, 0.03, 'highpass', 2500, 1, 0.001, 0.5);
+    if (killed) tone(o.node, t + 0.05, 0.28, 520, 'sine', 0.35, 330);
+  },
   ricochet(pos) {
     if (!ctx || Math.random() > 0.35) return;
     const o = out(pos, 4, 0.25);

@@ -46,6 +46,17 @@
   #radar { position: absolute; top: 12px; left: 12px; border-radius: 50%; border: 2px solid rgba(255, 220, 150, 0.35); background: rgba(10, 10, 8, 0.55); }
   #radarlabel { position: absolute; top: 196px; left: 12px; width: 180px; text-align: center; font-size: 12px; opacity: 0.8; }
   #cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+  #radial { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; z-index: 30; }
+  #radial .ritem { position: absolute; transform: translate(-50%, -50%); background: rgba(10,12,14,0.78); color: #e8dcc0; padding: 6px 11px; border-radius: 6px; font-size: 14px; white-space: nowrap; border: 1px solid rgba(255,255,255,0.12); }
+  #radial .ritem b { color: #e8b04a; margin-right: 4px; }
+  #radial .ritem.sel { background: rgba(232,176,74,0.92); color: #111; }
+  #radial .ritem.sel b { color: #111; }
+  #radial .rtitle { position: absolute; transform: translate(-50%, -50%); font-weight: bold; color: #fff; text-shadow: 0 1px 3px #000; font-size: 15px; white-space: nowrap; }
+  #radial .rhint { position: absolute; top: 175px; transform: translateX(-50%); font-size: 12px; color: rgba(255,255,255,0.7); white-space: nowrap; text-shadow: 0 1px 2px #000; }
+  #hitmark { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; pointer-events: none; }
+  #hitmark div { position: absolute; left: -1px; top: -5px; width: 2px; height: 10px; background: #fff; box-shadow: 0 0 2px rgba(0,0,0,0.9); transform-origin: 1px 5px; }
+  #hitmark.hs div { background: #ff3a2a; }
+  #hitmark.kill div { height: 14px; top: -7px; width: 3px; transform-origin: 1.5px 7px; }
   #center { position: absolute; top: 24%; width: 100%; text-align: center; font-size: 34px; font-weight: bold; text-shadow: 0 2px 6px #000; }
   #notice { position: absolute; bottom: 130px; width: 100%; text-align: center; font-size: 17px; text-shadow: 0 1px 3px #000; }
   #targetname { position: absolute; top: 56%; width: 100%; text-align: center; font-size: 15px; text-shadow: 0 1px 3px #000; }
@@ -141,6 +152,7 @@
   <div id="timer" class="panel big">1:55</div>
   <div id="money" class="panel big">$800<span class="delta" id="mdelta"></span></div>
   <div id="ammo" class="panel"><div class="wname" id="wname"></div><span class="big" id="mag">12</span> <span class="res" id="res">/ 100</span></div>
+  <div id="radial" class="hidden"></div>
   <div id="bombicon" class="panel hidden" data-i18n="bombIcon">💣 Bombe</div>
   <div id="buyicon" class="panel hidden">🛒 Kaufzone [B]</div>
   <div id="center"></div>
@@ -164,12 +176,13 @@
     <div class="tabs" id="tabs"><button data-tab="game" class="on" data-i18n="tabGame">Spiel</button><button data-tab="gfx" data-i18n="tabGfx">Grafik</button><button data-tab="ctrl" data-i18n="tabCtrl">Steuerung</button><button data-tab="xhair" data-i18n="tabXhair">Fadenkreuz</button></div>
     <div class="tab" id="tab-game">
       <div class="opt"><label data-i18n="lang">Sprache</label><div class="seg" id="optLang"><button data-v="de" class="on">Deutsch</button><button data-v="en">English</button></div></div>
-      <div class="opt"><label data-i18n="map">Karte</label><div class="seg" id="optMap"><button data-v="oase" class="on" data-i18n="mapOase">Oase (Wüste)</button><button data-v="altstadt" data-i18n="mapAltstadt">Altstadt (Mittelmeer)</button><button data-v="borgo" data-i18n="mapBorgo">Borgo (Toskana)</button><button data-v="tempel" data-i18n="mapTempel">Tempel (Dschungel)</button><button data-v="werft" data-i18n="mapWerft">Werft (Hafen)</button><button data-v="zitadelle" data-i18n="mapZitadelle">Zitadelle (Wüstenfestung)</button></div></div>
+      <div class="opt"><label data-i18n="map">Karte</label><div class="seg" id="optMap"><button data-v="oase" class="on" data-i18n="mapOase">Oase (Wüste)</button><button data-v="altstadt" data-i18n="mapAltstadt">Altstadt (Mittelmeer)</button><button data-v="borgo" data-i18n="mapBorgo">Borgo (Toskana)</button><button data-v="tempel" data-i18n="mapTempel">Tempel (Dschungel)</button><button data-v="werft" data-i18n="mapWerft">Werft (Hafen)</button><button data-v="zitadelle" data-i18n="mapZitadelle">Zitadelle (Wüstenfestung)</button><button data-v="bergdorf" data-i18n="mapBergdorf">Bergdorf (Schnee)</button><button data-v="bahnhof" data-i18n="mapBahnhof">Bahnhof (Stadt)</button></div></div>
       <div class="opt"><label data-i18n="team">Team</label><div class="seg" id="optTeam"><button data-v="T" data-i18n="teamT">Terroristen</button><button data-v="CT" data-i18n="teamCT">Antiterror</button><button data-v="auto" class="on" data-i18n="auto">Automatisch</button></div></div>
       <div class="opt"><label data-i18n="size">Spieler pro Team</label><div class="seg" id="optSize"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5" class="on">5</button></div></div>
       <div class="opt"><label data-i18n="diff">Bot-Schwierigkeit</label><div class="seg" id="optDiff"><button data-v="leicht" data-i18n="diffEasy">Einfach</button><button data-v="normal" class="on" data-i18n="diffMid">Mittel</button><button data-v="schwer" data-i18n="diffHard">Schwer</button><button data-v="gemischt" data-i18n="diffMix">Gemischt</button></div></div>
       <div class="opt"><label data-i18n="freeze">Startzeit (Waffenkauf)</label><div class="seg" id="optFreeze"><button data-v="3">3 s</button><button data-v="5">5 s</button><button data-v="10" class="on">10 s</button><button data-v="15">15 s</button><button data-v="20">20 s</button></div></div>
       <div class="opt"><label data-i18n="vol">Lautstärke</label><input type="range" id="optVol" min="0" max="1" step="0.05" value="0.6"></div>
+      <div class="opt"><label data-i18n="voice">Stimmen (Funk und Rufe)</label><div class="seg" id="optVoice"><button data-v="0" data-i18n="off">Aus</button><button data-v="1" class="on" data-i18n="on">An</button></div></div>
     </div>
     <div class="tab hidden" id="tab-gfx">
       <div class="opt"><label data-i18n="gfx">Grafik</label><div class="seg" id="optGfx"><button data-v="low" data-i18n="gfxLow">Schnell</button><button data-v="high" class="on" data-i18n="gfxHigh">Schön</button><button data-v="ultra">Ultra</button></div></div>

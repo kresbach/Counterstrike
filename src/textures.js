@@ -61,7 +61,7 @@ class Img {
     }
   }
   colorCanvas() {
-    const c = document.createElement('canvas'); c.width = this.w; c.height = this.h;
+    const c = makeCanvas(this.w, this.h);
     const g = c.getContext('2d');
     const img = g.createImageData(this.w, this.h);
     const d = img.data;
@@ -76,7 +76,7 @@ class Img {
   }
   normalCanvas(strength) {
     const { w, h } = this, H = this.hgt;
-    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const c = makeCanvas(w, h);
     const g = c.getContext('2d');
     const img = g.createImageData(w, h);
     const d = img.data;
@@ -95,6 +95,8 @@ class Img {
   textures(strength, paint) {
     const cc = this.colorCanvas();
     if (paint) paint(cc.getContext('2d'), this.w, this.h);
+    // im Hintergrund-Thread: nur die drei Bilder zurückgeben (werden zum Hauptthread geschickt)
+    if (IN_WORKER) return { canvases: [cc, this.normalCanvas(strength), this.heightCanvas()] };
     const map = new THREE.CanvasTexture(cc);
     map.colorSpace = THREE.SRGBColorSpace;
     const normalMap = new THREE.CanvasTexture(this.normalCanvas(strength));
@@ -108,7 +110,7 @@ class Img {
     let mn = Infinity, mx = -Infinity;
     for (let i = 0; i < w * h; i++) { if (H[i] < mn) mn = H[i]; if (H[i] > mx) mx = H[i]; }
     const k = mx > mn ? 255 / (mx - mn) : 0;
-    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const c = makeCanvas(w, h);
     const g = c.getContext('2d');
     const img = g.createImageData(w, h);
     for (let i = 0; i < w * h; i++) { const v = (H[i] - mn) * k; img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
@@ -117,13 +119,47 @@ class Img {
   }
 }
 let ANISO = 8;
+const IN_WORKER = typeof document === 'undefined';
+const makeCanvas = (w, h) => { if (IN_WORKER) return new OffscreenCanvas(w, h); const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 export function setAnisotropy(a) { ANISO = a; }
 
 const cache = new Map();
-function cached(key, fn) { if (!cache.has(key)) cache.set(key, fn()); return cache.get(key); }
+// Texturen, die Hintergrund-Threads schon fertig berechnet haben (Schlüssel -> drei ImageBitmaps)
+const prebuilt = new Map();
+export let lastKey = null;
+function cached(key, fn) {
+  if (!cache.has(key)) {
+    const pb = prebuilt.get(key);
+    if (pb) { prebuilt.delete(key); cache.set(key, fromBitmaps(pb)); } else cache.set(key, fn());
+    lastKey = key; // nach dem Erzeugen setzen: innere Aufrufe dürfen den Schlüssel nicht überschreiben
+  }
+  return cache.get(key);
+}
+export function addPrebuilt(key, bitmaps) { if (!cache.has(key)) prebuilt.set(key, bitmaps); }
+export function hasTexture(key) { return cache.has(key) || prebuilt.has(key); }
+function fromBitmaps(b) {
+  const mk = (bm, srgb) => {
+    const t = new THREE.Texture(bm);
+    t.flipY = false; // Bild wurde im Thread schon gespiegelt (wie CanvasTexture mit flipY)
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ANISO; t.generateMipmaps = true; t.needsUpdate = true;
+    return t;
+  };
+  return { map: mk(b[0], true), normalMap: mk(b[1], false), heightMap: mk(b[2], false) };
+}
+
+// Mitschrift, welche Texturen ein Spiel braucht (Name + Argumente), damit sie beim nächsten Mal
+// schon im Menü von Hintergrund-Threads vorbereitet werden können
+export const usedJobs = new Set();
+export const GEN = {};
+function rec(name, f) {
+  const g = (...args) => { if (!IN_WORKER) usedJobs.add(JSON.stringify([name, args])); return f(...args); };
+  GEN[name] = g;
+  return g;
+}
 
 // ================= Bautexturen =================
-export const plaster = (variant = 0) => cached('plaster' + variant, () => {
+export const plaster = rec('plaster', (variant = 0) => cached('plaster' + variant, () => {
   const S = 1024, im = new Img(S);
   // 0–3: Wüstenputz, 4–7: mediterran (gekalkt, Pastell, Terrakotta)
   const tints = [[0.86, 0.73, 0.55], [0.84, 0.76, 0.62], [0.80, 0.66, 0.50], [0.88, 0.80, 0.68],
@@ -131,7 +167,11 @@ export const plaster = (variant = 0) => cached('plaster' + variant, () => {
     // 8–11: toskanisch (Ocker, gebranntes Orange, Creme, Siena)
     [0.90, 0.74, 0.46], [0.86, 0.58, 0.38], [0.92, 0.84, 0.64], [0.83, 0.60, 0.48],
     // 12–15: Industrie (Grau, Taubenblau, Beige, Weiß gestrichen)
-    [0.62, 0.63, 0.62], [0.55, 0.60, 0.64], [0.70, 0.66, 0.58], [0.80, 0.80, 0.77]];
+    [0.62, 0.63, 0.62], [0.55, 0.60, 0.64], [0.70, 0.66, 0.58], [0.80, 0.80, 0.77],
+    // 16–19: Bergdorf (gekalkt, Rauputz grau, Ochsenblut, Holzbraun)
+    [0.90, 0.90, 0.88], [0.72, 0.72, 0.70], [0.60, 0.30, 0.25], [0.52, 0.40, 0.30],
+    // 20–23: Bahnhof (Klinker rot, Sandstein, Industriegrün, Klinker dunkel)
+    [0.66, 0.34, 0.26], [0.82, 0.74, 0.60], [0.48, 0.56, 0.48], [0.52, 0.30, 0.24]];
   const base = tints[variant % tints.length];
   const sd = 10 + variant * 100;
   im.each((x, y, u, v, i) => {
@@ -160,10 +200,72 @@ export const plaster = (variant = 0) => cached('plaster' + variant, () => {
   });
   for (let k = 0; k < 9; k++) im.scratch(hash2(k, 1, sd) * S, hash2(k, 2, sd) * S, 60 + hash2(k, 3, sd) * 200, 0.12, 0.72, sd + k);
   return im.textures(2.2);
-});
+}));
+
+// Schnee: weich gewellt, bläuliche Mulden, Glitzer, ein paar Fußspuren
+export const snow = rec('snow', () => cached('snow', () => {
+  const S = 1024, im = new Img(S), vo = {};
+  im.each((x, y, u, v, i) => {
+    const n = fbm(u, v, 4, 5, 900), n2 = fbm(u, v, 40, 3, 901), n3 = fbm(u, v, 10, 3, 902);
+    let h = 0.5 + 0.22 * n + 0.06 * n2;
+    let k = 0.9 + 0.08 * n + 0.04 * n2;
+    let r = 0.93 * k, g = 0.95 * k, b = 1.0 * k;
+    // Mulden bläulich, festgetretene Stellen grauer
+    const dip = smooth(0.55, 0.35, n);
+    r *= 1 - dip * 0.08; g *= 1 - dip * 0.05;
+    if (n3 > 0.62) { const t = (n3 - 0.62) * 2; r *= 1 - t * 0.12; g *= 1 - t * 0.11; b *= 1 - t * 0.08; h -= t * 0.08; }
+    voronoi(u, v, 14, 903, vo);
+    if (vo.f1 < 0.05 && hash2(vo.id, 1, 904) > 0.8) { h -= 0.12 * (1 - vo.f1 / 0.05); r *= 0.93; g *= 0.94; b *= 0.97; }
+    if (hash2(x, y, 905) > 0.996) { r = g = b = 1.05; }
+    im.set(i, r, g, b, h);
+  });
+  return im.textures(2.4);
+}));
+
+// Klinkermauer: Läuferverband, helle Fugen, Ruß und Ausblühungen
+export const brick = rec('brick', (variant = 0) => cached('brick' + variant, () => {
+  const S = 1024, im = new Img(S);
+  const tones = [[0.62, 0.30, 0.22], [0.48, 0.27, 0.22], [0.70, 0.50, 0.36]][variant % 3];
+  const sd = 950 + variant * 13;
+  im.each((x, y, u, v, i) => {
+    const rows = 32, cols = 8;
+    const row = Math.floor(v * rows), off = row % 2 ? 0.5 : 0;
+    const bx = u * cols + off, fx = bx - Math.floor(bx), fy = v * rows - row;
+    const mortar = fx < 0.035 || fx > 0.965 || fy < 0.08 || fy > 0.92;
+    const id = hash2(Math.floor(bx) % cols, row, sd);
+    const n = fbm(u, v, 64, 3, sd + 1), soot = fbm(u, v, 3, 4, sd + 2), eff = fbm(u, v, 8, 4, sd + 3);
+    let r, g, b, h;
+    if (mortar) { const q = 0.68 + 0.08 * n; r = q; g = q * 0.96; b = q * 0.9; h = 0.25; }
+    else {
+      const q = 0.8 + 0.35 * id + 0.12 * n;
+      r = tones[0] * q; g = tones[1] * q; b = tones[2] * q; h = 0.55 + 0.08 * n;
+      if (id > 0.92) { r *= 0.6; g *= 0.6; b *= 0.62; } // dunkel gebrannte Steine
+    }
+    if (soot > 0.6) { const t = (soot - 0.6) * 1.6; r *= 1 - t * 0.5; g *= 1 - t * 0.5; b *= 1 - t * 0.45; }
+    if (eff > 0.68) { const t = (eff - 0.68) * 1.8; r = mix(r, 0.85, t * 0.5); g = mix(g, 0.84, t * 0.5); b = mix(b, 0.8, t * 0.5); }
+    im.set(i, r, g, b, h);
+  });
+  return im.textures(2.8);
+}));
+
+// Gleisschotter: graue Steine mit rostigen Flecken
+export const ballast = rec('ballast', () => cached('ballast', () => {
+  const S = 1024, im = new Img(S), vo = {};
+  im.each((x, y, u, v, i) => {
+    voronoi(u, v, 60, 960, vo);
+    const e = vo.f2 - vo.f1, id = hash2(vo.id, 1, 961), rust = fbm(u, v, 5, 4, 962);
+    const q = 0.38 + 0.3 * id;
+    let r = q, g = q * 0.98, b = q * 0.95;
+    if (rust > 0.58) { const t = (rust - 0.58) * 1.5; r = mix(r, 0.42, t); g = mix(g, 0.28, t); b = mix(b, 0.18, t); }
+    const h = e < 0.06 ? 0.15 : 0.45 + 0.4 * Math.sqrt(Math.min(1, e * 6));
+    if (e < 0.04) { r *= 0.45; g *= 0.45; b *= 0.45; }
+    im.set(i, r, g, b, h);
+  });
+  return im.textures(3.2);
+}));
 
 // Tempelquader mit Moos in den Fugen und auf Vorsprüngen
-export const templeStone = (variant = 0) => cached('temple' + variant, () => {
+export const templeStone = rec('templeStone', (variant = 0) => cached('temple' + variant, () => {
   const S = 1024, im = new Img(S);
   const tints = [[0.62, 0.60, 0.52], [0.58, 0.57, 0.50], [0.66, 0.62, 0.52], [0.55, 0.56, 0.50]];
   const base = tints[variant % 4];
@@ -190,10 +292,10 @@ export const templeStone = (variant = 0) => cached('temple' + variant, () => {
     im.set(i, r, g, b, h);
   });
   return im.textures(2.6);
-});
+}));
 
 // Wellblech (Container, Hallen)
-export const corrugated = (hex) => cached('corr' + hex, () => {
+export const corrugated = rec('corrugated', (hex) => cached('corr' + hex, () => {
   const S = 512, im = new Img(S);
   const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace);
   im.each((x, y, u, v, i) => {
@@ -208,19 +310,19 @@ export const corrugated = (hex) => cached('corr' + hex, () => {
     im.set(i, r, g, b, h);
   });
   return im.textures(2.2);
-});
+}));
 
 // Wellen-Normalen für Wasserflächen
-export const waterNormal = () => cached('waterN', () => {
+export const waterNormal = rec('waterNormal', () => cached('waterN', () => {
   const S = 512, im = new Img(S);
   im.each((x, y, u, v, i) => { im.set(i, 0.5, 0.5, 0.5, 0.5 + 0.35 * fbm(u, v, 8, 4, 700) + 0.15 * fbm(u, v, 24, 2, 701)); });
   const t = im.textures(1.2);
   t.normalMap.wrapS = t.normalMap.wrapT = THREE.RepeatWrapping;
   return t.normalMap;
-});
+}));
 
 // Asphalt mit Rissen und Flicken
-export const asphalt = () => cached('asphalt', () => {
+export const asphalt = rec('asphalt', () => cached('asphalt', () => {
   const S = 1024, im = new Img(S);
   const vo = {};
   im.each((x, y, u, v, i) => {
@@ -234,10 +336,10 @@ export const asphalt = () => cached('asphalt', () => {
     im.set(i, k * 1.02, k, k * 0.97, h);
   });
   return im.textures(1.6);
-});
+}));
 
 // Dschungelboden: Erde, Laub, Moos
-export const jungleGround = () => cached('jungle', () => {
+export const jungleGround = rec('jungleGround', () => cached('jungle', () => {
   const S = 1024, im = new Img(S);
   im.each((x, y, u, v, i) => {
     const n = fbm(u, v, 6, 5, 600), b = fbm(u, v, 48, 3, 601), leaf = fbm(u, v, 90, 2, 602);
@@ -249,9 +351,9 @@ export const jungleGround = () => cached('jungle', () => {
     im.set(i, r * q, g * q, bb * q, 0.4 + 0.3 * b + lf * 0.2);
   });
   return im.textures(2);
-});
+}));
 
-export const stone = () => cached('stone', () => {
+export const stone = rec('stone', () => cached('stone', () => {
   const S = 512, im = new Img(S);
   im.each((x, y, u, v, i) => {
     const row = Math.floor(v * 2), off = row % 2 ? 0.125 : 0;
@@ -267,9 +369,9 @@ export const stone = () => cached('stone', () => {
     im.set(i, r, g, b, h);
   });
   return im.textures(3);
-});
+}));
 
-export const sand = () => cached('sand', () => {
+export const sand = rec('sand', () => cached('sand', () => {
   const S = 1024, im = new Img(S), vo = {};
   im.each((x, y, u, v, i) => {
     const n = fbm(u, v, 4, 5, 60), n2 = fbm(u, v, 64, 3, 61), n3 = fbm(u, v, 12, 3, 62);
@@ -288,9 +390,9 @@ export const sand = () => cached('sand', () => {
     im.set(i, r, g, b, h);
   });
   return im.textures(3.5);
-});
+}));
 
-export const cobbles = () => cached('cobbles', () => {
+export const cobbles = rec('cobbles', () => cached('cobbles', () => {
   const S = 1024, im = new Img(S), vo = {};
   im.each((x, y, u, v, i) => {
     voronoi(u, v, 12, 70, vo);
@@ -312,9 +414,9 @@ export const cobbles = () => cached('cobbles', () => {
     im.set(i, r, g, b, h);
   });
   return im.textures(4);
-});
+}));
 
-export const flagstones = () => cached('flag', () => {
+export const flagstones = rec('flagstones', () => cached('flag', () => {
   const S = 512, im = new Img(S);
   im.each((x, y, u, v, i) => {
     const bx = u * 3, by = v * 3, cx = Math.floor(bx), cy = Math.floor(by);
@@ -329,9 +431,9 @@ export const flagstones = () => cached('flag', () => {
   });
   for (let k = 0; k < 6; k++) im.scratch(hash2(k, 9, 83) * S, hash2(k, 8, 83) * S, 80, 0.15, 0.75, 84 + k);
   return im.textures(3);
-});
+}));
 
-export const concrete = () => cached('concrete', () => {
+export const concrete = rec('concrete', () => cached('concrete', () => {
   const S = 512, im = new Img(S), vo = {};
   im.each((x, y, u, v, i) => {
     const n = fbm(u, v, 6, 5, 90), n2 = fbm(u, v, 64, 2, 91), st = fbm(u * 0.5 + 0.1, v, 4, 4, 92);
@@ -343,9 +445,9 @@ export const concrete = () => cached('concrete', () => {
     im.set(i, 0.62 * k, 0.60 * k, 0.56 * k, h);
   });
   return im.textures(2);
-});
+}));
 
-export const crateWood = (variant = 0) => cached('crate' + variant, () => {
+export const crateWood = rec('crateWood', (variant = 0) => cached('crate' + variant, () => {
   const S = 512, im = new Img(S);
   const tone = [[0.66, 0.48, 0.29], [0.58, 0.47, 0.33], [0.70, 0.56, 0.36]][variant % 3];
   im.each((x, y, u, v, i) => {
@@ -387,9 +489,9 @@ export const crateWood = (variant = 0) => cached('crate' + variant, () => {
     g.fillText(['HANDLE WITH CARE', 'NR. 47-2B', '▲ OBEN ▲'][variant % 3], w / 2, h * 0.38);
     g.restore();
   });
-});
+}));
 
-export const doorWood = () => cached('doorwood', () => {
+export const doorWood = rec('doorWood', () => cached('doorwood', () => {
   const S = 512, im = new Img(S);
   im.each((x, y, u, v, i) => {
     const plank = Math.floor(u * 7), pu = u * 7 - plank;
@@ -407,9 +509,9 @@ export const doorWood = () => cached('doorwood', () => {
     im.set(i, r, g, b, h);
   });
   return im.textures(3);
-});
+}));
 
-export const paintedMetal = (hex) => cached('metal' + hex, () => {
+export const paintedMetal = rec('paintedMetal', (hex) => cached('metal' + hex, () => {
   const S = 256, im = new Img(S);
   const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
@@ -422,9 +524,9 @@ export const paintedMetal = (hex) => cached('metal' + hex, () => {
   });
   for (let k = 0; k < 20; k++) im.scratch(hash2(k, 4, 123) * S, hash2(k, 5, 123) * S, 30, 0.1, 1.3, 124 + k);
   return im.textures(2);
-});
+}));
 
-export const awning = (c1, c2) => cached('awn' + c1 + c2, () => {
+export const awning = rec('awning', (c1, c2) => cached('awn' + c1 + c2, () => {
   const S = 256, im = new Img(S);
   const a = new THREE.Color().setStyle(c1, THREE.LinearSRGBColorSpace), b = new THREE.Color().setStyle(c2, THREE.LinearSRGBColorSpace);
   im.each((x, y, u, v, i) => {
@@ -434,9 +536,9 @@ export const awning = (c1, c2) => cached('awn' + c1 + c2, () => {
     im.set(i, s.r * weave * dirt, s.g * weave * dirt, s.b * weave * dirt, 0.5 + 0.05 * ((x + y) % 2));
   });
   return im.textures(1.5);
-});
+}));
 
-export const burlap = () => cached('burlap', () => {
+export const burlap = rec('burlap', () => cached('burlap', () => {
   const S = 256, im = new Img(S);
   im.each((x, y, u, v, i) => {
     const w = (Math.sin(u * Math.PI * 128) * Math.sin(v * Math.PI * 128));
@@ -445,9 +547,9 @@ export const burlap = () => cached('burlap', () => {
     im.set(i, 0.66 * q, 0.58 * q, 0.42 * q, 0.5 + 0.15 * w);
   });
   return im.textures(2.5);
-});
+}));
 
-export const bark = () => cached('bark', () => {
+export const bark = rec('bark', () => cached('bark', () => {
   const S = 256, im = new Img(S);
   im.each((x, y, u, v, i) => {
     const ring = Math.abs(Math.sin(v * Math.PI * 16 + fbm(u, v, 8, 2, 150) * 2));
@@ -456,7 +558,7 @@ export const bark = () => cached('bark', () => {
     im.set(i, 0.45 * q, 0.36 * q, 0.25 * q, ring * 0.6 + n * 0.2);
   });
   return im.textures(4);
-});
+}));
 
 export const palmLeaf = () => cached('palm', () => {
   const c = document.createElement('canvas'); c.width = 512; c.height = 128;
@@ -476,7 +578,7 @@ export const palmLeaf = () => cached('palm', () => {
   return t;
 });
 
-export const grassDry = () => cached('grass', () => {
+export const grassDry = rec('grassDry', () => cached('grass', () => {
   const S = 512, im = new Img(S);
   im.each((x, y, u, v, i) => {
     // trockene Wiese: weiche Übergänge statt harter Flecken (wirkte wie Tarnmuster)
@@ -487,12 +589,12 @@ export const grassDry = () => cached('grass', () => {
     im.set(i, r * q, g * q, bb * q, 0.45 + 0.25 * b + 0.15 * blade);
   });
   return im.textures(2);
-});
+}));
 
 // ================= Stoffe & Ausrüstung =================
 function fabricWeave(x, y, u, v, s) { return 0.93 + 0.07 * ((x + y) & 1) + 0.06 * (fbm(u, v, 48, 2, s) - 0.5); }
 
-export const camo = (kind) => cached('camo' + kind, () => {
+export const camo = rec('camo', (kind) => cached('camo' + kind, () => {
   const S = 512, im = new Img(S);
   const P = {
     desert: [[0.78, 0.70, 0.54], [0.64, 0.55, 0.40], [0.50, 0.42, 0.31], [0.36, 0.30, 0.24]],
@@ -508,9 +610,9 @@ export const camo = (kind) => cached('camo' + kind, () => {
     im.set(i, c[0] * w, c[1] * w, c[2] * w, 0.5 + 0.05 * ((x + y) & 1));
   });
   return im.textures(1.2);
-});
+}));
 
-export const fabric = (hex, rough = 1) => cached('fab' + hex, () => {
+export const fabric = rec('fabric', (hex, rough = 1) => cached('fab' + hex, () => {
   const S = 256, im = new Img(S);
   const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
@@ -520,9 +622,9 @@ export const fabric = (hex, rough = 1) => cached('fab' + hex, () => {
     im.set(i, c.r * w * seam, c.g * w * seam, c.b * w * seam, 0.5 + 0.06 * ((x + y) & 1) * rough);
   });
   return im.textures(1.5);
-});
+}));
 
-export const knit = (hex) => cached('knit' + hex, () => {
+export const knit = rec('knit', (hex) => cached('knit' + hex, () => {
   const S = 256, im = new Img(S);
   const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
@@ -532,9 +634,9 @@ export const knit = (hex) => cached('knit' + hex, () => {
     im.set(i, c.r * q + 0.02, c.g * q + 0.02, c.b * q + 0.02, rib * 0.5 + st * 0.2);
   });
   return im.textures(3);
-});
+}));
 
-export const shemagh = () => cached('shemagh', () => {
+export const shemagh = rec('shemagh', () => cached('shemagh', () => {
   const S = 256, im = new Img(S);
   im.each((x, y, u, v, i) => {
     const gx = Math.floor(u * 32), gy = Math.floor(v * 32);
@@ -547,9 +649,9 @@ export const shemagh = () => cached('shemagh', () => {
     else im.set(i, 0.8 * w * dirt, 0.76 * w * dirt, 0.67 * w * dirt, 0.5);
   });
   return im.textures(1.5);
-});
+}));
 
-export const webbing = (hex) => cached('web' + hex, () => {
+export const webbing = rec('webbing', (hex) => cached('web' + hex, () => {
   const S = 256, im = new Img(S);
   const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
@@ -561,9 +663,9 @@ export const webbing = (hex) => cached('web' + hex, () => {
     im.set(i, c.r * q, c.g * q, c.b * q, strap ? 0.7 : 0.4);
   });
   return im.textures(2.5);
-});
+}));
 
-export const leather = (hex) => cached('lea' + hex, () => {
+export const leather = rec('leather', (hex) => cached('lea' + hex, () => {
   const S = 256, im = new Img(S);
   const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
@@ -572,9 +674,9 @@ export const leather = (hex) => cached('lea' + hex, () => {
     im.set(i, c.r * q, c.g * q, c.b * q, n);
   });
   return im.textures(2);
-});
+}));
 
-export const skin = (hex) => cached('skin' + hex, () => {
+export const skin = rec('skin', (hex) => cached('skin' + hex, () => {
   const S = 128, im = new Img(S);
   const c = new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace); // Rohwerte (sRGB-Bytes), keine Umrechnung
   im.each((x, y, u, v, i) => {
@@ -583,7 +685,7 @@ export const skin = (hex) => cached('skin' + hex, () => {
     im.set(i, c.r * q, c.g * q * 0.98, c.b * q * 0.97, n * 0.3);
   });
   return im.textures(0.8);
-});
+}));
 
 export function patchTexture(text, bg = '#141820', fg = '#e8e8e0') {
   return cached('patch' + text + bg, () => {
@@ -631,6 +733,23 @@ export function graffiti(text, color) {
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
     return t;
   });
+}
+
+// fallende Schneeflocken als kachelbare Textur (für Zylinder um die Kamera)
+export function snowLayer(seed = 1) {
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  for (let i = 0; i < 260; i++) {
+    const x = hash2(i, 1, seed) * S, y = hash2(i, 2, seed) * S, r = 0.8 + hash2(i, 3, seed) * 2.2;
+    const a = 0.45 + hash2(i, 4, seed) * 0.5;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `rgba(255,255,255,${a})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) { g.save(); g.translate(dx, dy); g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); g.restore(); }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 export function softSprite() {
@@ -758,10 +877,8 @@ export function scorchTexture() {
 
 // Alle schweren Texturen vorab erzeugen (mit Fortschritt)
 export async function preload(onProgress) {
-  const jobs = [() => plaster(0), () => plaster(1), () => plaster(2), () => plaster(3), stone, sand, cobbles, flagstones, concrete,
-    () => crateWood(0), () => crateWood(1), () => crateWood(2), doorWood, () => paintedMetal(0x2f5d8a), () => paintedMetal(0x8a2f25),
-    () => paintedMetal(0x3e5a32), () => paintedMetal(0x6b6f72), burlap, bark, grassDry,
-    () => camo('desert'), () => camo('wood'), () => camo('urban'), smokeSprite, flameSprite, scorchTexture];
+  // die großen Bautexturen kommen aus den Hintergrund-Threads (texpool.js) oder entstehen beim Bauen der Karte
+  const jobs = [smokeSprite, flameSprite, scorchTexture];
   for (let i = 0; i < jobs.length; i++) {
     jobs[i]();
     onProgress && onProgress((i + 1) / jobs.length);

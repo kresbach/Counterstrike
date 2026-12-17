@@ -25,7 +25,7 @@ export class Entity {
     this.primary = null; this.secondary = null; this.nades = { he: 0, flash: 0, smoke: 0 };
     this.hasBomb = false; this.hasKit = false;
     this.cur = 'knife'; this.last = 'knife';
-    this.nextFire = 0; this.reloadEnd = 0; this.switchEnd = 0; this.spray = 0; this.lastShot = -10;
+    this.nextFire = 0; this.reloadEnd = 0; this.switchEnd = 0; this.inspectAt = 0; this.spray = 0; this.lastShot = -10;
     this.zoom = 0; this.rezoomAt = 0; this.rezoomLevel = 0; this.burstLeft = 0; this.burstNext = 0;
     this.fireLatch = false; this.altLatch = false; this.jumpLatch = false;
     this.blindUntil = 0; this.blindStrength = 0;
@@ -89,6 +89,7 @@ export class Entity {
     this.cur = slot;
     const def = this.curDef();
     this.switchEnd = this.game.now + (def.draw || 0.6);
+    this.inspectAt = 0;
     this.reloadEnd = 0; this.zoom = 0; this.rezoomAt = 0; this.burstLeft = 0; this.spray = 0;
     this.pendingThrow = null;
     if (!this.isBot || this.game.isNear(this.pos, 10)) Sound.draw(this.isBot ? this.pos : null);
@@ -303,6 +304,7 @@ export class Entity {
       this.shootGun(now, gun, def, true);
     }
     if (inp.reload) { this.startReload(); inp.reload = false; }
+    if (this.inspectAt && (inp.fire || inp.alt || this.reloadEnd)) this.inspectAt = 0;
     if (now < this.switchEnd) { this.fireLatch = inp.fire; this.altLatch = inp.alt; return; }
     // Startzeit: kein Schießen, Stechen oder Werfen (Nachladen, Zoom, Schalldämpfer erlaubt)
     if (this.game.phase === 'freeze') {
@@ -358,6 +360,15 @@ export class Entity {
     }
   }
 
+  // Waffe in die Hand nehmen und ansehen (nur Spieler, nur Waffen und Messer)
+  inspect() {
+    const def = this.curDef(), now = this.game.now;
+    if (!this.alive || now < this.switchEnd || this.reloadEnd || this.zoom) return;
+    if (!['rifle', 'smg', 'pistol', 'sniper', 'shotgun', 'mg', 'knife'].includes(def.type)) return;
+    if (this.inspectAt && now - this.inspectAt < 0.6) return;
+    this.inspectAt = now;
+  }
+
   startReload() {
     const gun = this.curGun();
     if (!gun || this.reloadEnd || gun.mag >= gun.def.mag || gun.reserve <= 0) return;
@@ -366,6 +377,7 @@ export class Entity {
     if (this.zoom) { this.zoom = 0; this.rezoomAt = 0; }
     this.burstLeft = 0;
     if (!this.isBot || this.game.isNear(this.pos, 12)) Sound.reload(this.isBot ? this.pos : null, gun.def.reload);
+    if (this.isBot && gun.mag < gun.def.mag * 0.5) this.game.shout(this, 'reload', 0.45);
   }
 
   shootGun(now, gun, def, fromBurst) {

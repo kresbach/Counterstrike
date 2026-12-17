@@ -1,6 +1,7 @@
 // HUD, Kaufmenü, Punkteliste, Radar.
 import { xhairCfg, drawXhair } from './crosshair.js';
 import { Sound } from './audio.js';
+import { Voice } from './voice.js';
 import { weaponIcon, HEADSHOT_ICON, WALLBANG_ICON } from './icons.js';
 import { CELL, ROUND } from './config.js';
 import { W, H, cellAt, SITES } from './map.js';
@@ -24,6 +25,21 @@ export class HUD {
     this.radarCtx = this.el.radar.getContext('2d');
     this.buildRadarMap();
     this.feed = [];
+    // Trefferanzeige: vier schräge Striche um das Fadenkreuz
+    const hm = this.hitmark = document.createElement('div');
+    hm.id = 'hitmark';
+    for (let i = 0; i < 4; i++) { const d = document.createElement('div'); d.style.transform = `rotate(${45 + i * 90}deg) translateY(-15px)`; hm.appendChild(d); }
+    this.el.hud.appendChild(hm);
+    this.hmUntil = 0; this.hmDur = 0.2;
+  }
+
+  // Treffer des Spielers bestätigen: weiß normal, rot bei Kopfschuss, größer bei Tötung
+  hitConfirm(headshot, killed) {
+    const hm = this.hitmark;
+    hm.className = (headshot ? 'hs' : '') + (killed ? ' kill' : '');
+    this.hmDur = killed ? 0.45 : 0.22;
+    this.hmUntil = this.g.now + this.hmDur;
+    hm.style.opacity = '1';
   }
 
   show(v) { this.el.hud.classList.toggle('hidden', !v); }
@@ -63,7 +79,9 @@ export class HUD {
   radio(name, text, team) {
     const d = document.createElement('div');
     d.innerHTML = `<b class="${team === 'T' ? 'tc' : 'ctc'}">${name}</b> <span style="opacity:.7">(${tr('radio')})</span>: `;
-    d.appendChild(document.createTextNode(tl(text)));
+    const said = tl(text);
+    d.appendChild(document.createTextNode(said));
+    if (this.g.opts.voice !== 0) Voice.say(name, said, 0.9, true);
     this.el.radio.appendChild(d);
     this.feed.push({ d, t: this.g.now + 5 });
     while (this.el.radio.children.length > 4) this.el.radio.firstChild.remove();
@@ -127,6 +145,11 @@ export class HUD {
       extra = Math.round(extra * 2) / 2;
     }
     if (extra !== this.xExtra) { this.xExtra = extra; drawXhair(this.el.cross, this.xcfg, extra); }
+    if (this.hmUntil) {
+      const a = (this.hmUntil - now) / this.hmDur;
+      if (a <= 0) { this.hmUntil = 0; this.hitmark.style.opacity = '0'; }
+      else this.hitmark.style.opacity = Math.min(1, a * 1.6).toFixed(2);
+    }
     // Blendung / Treffer
     const blind = Math.max(0, Math.min(1, (ve.blindUntil - now) / 1.5)) * ve.blindStrength;
     this.sty(this.el.blind, "opacity", blind.toFixed(3));

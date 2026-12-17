@@ -46,10 +46,24 @@ const normalMapFix = {
   },
 };
 
+// Textur-Thread: eigenes kleines Bündel (ohne Renderer), als Text ins Spiel eingebettet und
+// dort als Blob-Worker gestartet – so bleibt es eine einzige Skriptdatei.
+const workerStub = {
+  name: 'three-worker-stub',
+  setup(b) { b.onResolve({ filter: /^three$/ }, () => ({ path: path.join(here, 'three-worker-stub.js') })); },
+};
+const wres = await esbuild.build({
+  entryPoints: [path.join(here, '../src/texworker.js')],
+  bundle: true, minify: !process.env.NOMIN, format: 'iife', write: false,
+  plugins: [workerStub], logLevel: 'warning',
+});
+const workerSrc = wres.outputFiles[0].text;
+
 const opts = {
   entryPoints: [path.join(here, '../src/main.js')],
   bundle: true, minify: !watch && !process.env.NOMIN, format: 'iife',
   outfile: path.join(here, '../dist/game.js'),
+  define: { __TEXWORKER_SRC__: JSON.stringify(workerSrc) },
   plugins: [threeAlias, depthSamplerFix, normalMapFix], logLevel: 'info',
 };
 if (watch) await (await esbuild.context(opts)).watch();

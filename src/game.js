@@ -11,9 +11,10 @@ import { createCharacter } from './characters.js';
 import { Tactics } from './tactics.js';
 import { BotMemory } from './memory.js';
 import { t, addTexts } from './i18n.js';
+import { Voice } from './voice.js';
 import { ViewModel, buildGun } from './guns.js';
 import { createSky, makeEnvironment, createLights, createComposer, createDust, SUN_DIR } from './env.js';
-import { setAnisotropy } from './textures.js';
+import { setAnisotropy, snowLayer } from './textures.js';
 import { setRealismQuality } from './realism.js';
 import { createGpuPost, watchGpu, checkFrame } from './gpu.js';
 import { buildWorld } from './world.js';
@@ -64,6 +65,18 @@ export class Game {
     this.lights = createLights(this.scene, Q);
     this.lights.follow(new THREE.Vector3(60, 0, 64));
     this.world = buildWorld(this.scene, Q) || {};
+    // Schneefall: drei durchsichtige Zylinder um die Kamera mit nach unten wandernder Flockentextur
+    this.snow = null;
+    if (MAP.theme === 'schnee') {
+      this.snow = new THREE.Group();
+      [[5, 1.4, 0.9, 1], [10, 1.0, 0.7, 2], [18, 0.75, 0.55, 3]].forEach(([r, speed, op, seed]) => {
+        const tex = snowLayer(seed); tex.repeat.set(Math.round(r * 0.9), 2);
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 14, 24, 1, true), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+        m.userData.speed = speed; m.renderOrder = 5; m.frustumCulled = false;
+        this.snow.add(m);
+      });
+      this.scene.add(this.snow);
+    }
     this.dust = Q === 'low' ? null : createDust(this.scene);
     this.effects = new Effects(this.scene, Q);
     this.effects.camPos = this.camera.position;
@@ -101,7 +114,7 @@ export class Game {
       this.renderer.setClearColor(0x000000, 0);
     }
     this.resize();
-    if (!this.gpu) this.prewarm();
+    // WebGL: Shader werden in main.js asynchron vorbereitet (prewarmGL), parallel im Treiber
     addEventListener('resize', () => this.resize());
   }
 
@@ -167,6 +180,22 @@ export class Game {
     this.renderer.compile(this.viewmodel.scene, this.viewmodel.camera);
   }
 
+  // WebGL: Shader parallel übersetzen lassen (KHR_parallel_shader_compile), ohne die Seite zu blockieren
+  async prewarmGL() {
+    const hidden = [];
+    this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    try {
+      // nur mit paralleler Übersetzung lohnt sich das Warten; sonst gleich synchron (schneller)
+      if (this.renderer.compileAsync && this.renderer.extensions.has('KHR_parallel_shader_compile')) {
+        await this.renderer.compileAsync(this.scene, this.camera);
+        await this.renderer.compileAsync(this.viewmodel.scene, this.viewmodel.camera);
+      }
+    } catch (err) { console.warn(err); }
+    for (const o of hidden) o.visible = false;
+    // einmal zeichnen (Nachbearbeitung, Schatten), damit beim ersten echten Bild nichts mehr fehlt
+    this.prewarm();
+  }
+
   // WebGPU: Shader vorab übersetzen (einmal alles zeichnen, auch sonst Verstecktes)
   async prewarmAsync() {
     const hidden = [];
@@ -227,6 +256,24 @@ export class Game {
 
   start() {
     this.newRound();
+  }
+
+  // kurzer Ruf einer Figur, hörbar für den Spieler in der Nähe (Gegner und Kameraden)
+  shout(e, kind, chance = 1) {
+    if (!e || e === this.player || !e.isBot || this.opts.voice === 0 || Math.random() > chance) return;
+    const v = this.viewEntity() || this.player;
+    const d = v.pos.distanceTo(e.pos);
+    if (d > 24) return;
+    let vol = 1 - d / 26;
+    if (!lineOfSight(v.eye(this._shoutA || (this._shoutA = new THREE.Vector3())), e.eye(this._shoutB || (this._shoutB = new THREE.Vector3())))) vol *= 0.45;
+    Voice.shout(e.name, kind, vol);
+  }
+
+  // Punkt, auf den der Spieler zielt (für Funkmeldungen)
+  aimPoint() {
+    const p = this.player, eye = p.eye(new THREE.Vector3()), dir = p.viewDir(new THREE.Vector3(), false);
+    const h = raycastWorld(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, 60);
+    return h ? new THREE.Vector3(h.x, h.y, h.z) : eye.addScaledVector(dir, 30);
   }
 
   isNear(pos, d) { const v = this.viewEntity() || this.player; return v.pos.distanceToSquared(pos) < d * d; }
@@ -673,6 +720,10 @@ export class Game {
       if (v.model) v.model.hit(hitPos);
       if (this.isNear(hitPos, 30) || att === this.player) Sound.hit(att === this.player ? null : hitPos, group === 'head', v.helmet);
     }
+    if (att === this.player && v !== att && group !== 'none') {
+      this.hud.hitConfirm(group === 'head', v.hp <= 0);
+      Sound.hitConfirm(group === 'head', v.hp <= 0, v.helmet && v.armor > 0);
+    }
     if (v === this.player) {
       let ang = null;
       if (att && att !== v) {
@@ -683,6 +734,7 @@ export class Game {
       v.punchP += 0.03;
     }
     if (v.isBot && v.brain) v.brain.onDamaged(att);
+    if (v.hp > 0 && d >= 20) this.shout(v, 'hurt', 0.25);
     if (v.hp <= 0) this.kill(v, att, def, group === 'head');
   }
 
@@ -697,6 +749,7 @@ export class Game {
       else { att.kills++; this.addMoney(att, def.reward ?? MONEY.kill); }
     }
     this.hud.kill(att, v, def, hs, this._wallbang);
+    if (att && att !== v && att.team !== v.team) this.shout(att, 'kill', 0.3);
     // Waffen fallen lassen
     const gun = v.primary || v.secondary;
     if (gun) this.dropGun(v, gun, false);
@@ -837,6 +890,7 @@ export class Game {
     this.scene.add(mesh);
     this.grenades.push(g);
     this.emitNoise(e, 8);
+    this.shout(e, type === 'he' ? 'nade' : type, 0.8);
   }
   // Ein Physikschritt einer Granate (auch für die Wurfvorhersage der Bots)
   stepGrenade(g, dt, sound) {
@@ -1283,6 +1337,10 @@ export class Game {
     const lightMoved = this.lights.follow(cam.position);
     if (this.dust) this.dust.update(dt, cam.position, this.now);
     this.sky.position.copy(cam.position);
+    if (this.snow) {
+      this.snow.position.copy(cam.position);
+      for (const m of this.snow.children) { const t = m.material.map; t.offset.y = (this.now * 0.09 * m.userData.speed) % 1; t.offset.x = Math.sin(this.now * 0.3 + m.userData.speed) * 0.01; }
+    }
     this.sky.material.uniforms.time.value = this.now;
     // Tunnellichter: sanft nach Entfernung ausblenden (nur Helligkeit ändern, Sichtbarkeit bleibt)
     if (this.world.lights) for (const L of this.world.lights) { const d2 = L.position.distanceToSquared(cam.position); L.intensity = d2 > 1600 ? 0 : L.userData.base * Math.min(1, (1600 - d2) / 500); }

@@ -42,7 +42,7 @@ export class Effects {
     for (let i = 0; i < 200; i++) { const m = new THREE.Mesh(dg, holeMat); m.visible = false; m.renderOrder = 1; scene.add(m); this.decals.push(m); }
     this.di = 0;
     this.bloods = [];
-    for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(dg, bloodMat); m.visible = false; m.renderOrder = 1; scene.add(m); this.bloods.push(m); }
+    for (let i = 0; i < 64; i++) { const m = new THREE.Mesh(dg, bloodMat); m.visible = false; m.renderOrder = 1; scene.add(m); this.bloods.push(m); }
     this.bi = 0;
     this.scorchMat = new THREE.MeshBasicMaterial({ map: TX.scorchTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
     this.scorches = [];
@@ -138,9 +138,18 @@ export class Effects {
     for (let i = 0; i < 2; i++) this.particle(x, y, z, dir.x, dir.y * 0.5, dir.z, 0x7a0a0a, 0.18, 0.35, 0.8, 0, 0.6, this.smokeTex, 4);
     // Blutspritzer an Wand / Boden dahinter
     _v.copy(dir).normalize();
-    const h = raycastWorld(x, y, z, _v.x, _v.y, _v.z, 2.8);
-    if (h) this.placeBlood(h.x, h.y, h.z, h.nx, h.ny, h.nz, headshot ? 0.9 : 0.6);
-    else if (y < 1.2 || Math.random() < 0.5) this.placeBlood(x + dir.x * 0.6, 0.0, z + dir.z * 0.6, 0, 1, 0, 0.5);
+    // Hauptspritzer in Schussrichtung, dazu bei Kopfschüssen ein paar gestreute Tropfen
+    const tries = headshot ? 3 : 1;
+    let any = false;
+    for (let i = 0; i < tries; i++) {
+      const sx = _v.x + (i ? (Math.random() - 0.5) * 0.35 : 0), sy = _v.y + (i ? (Math.random() - 0.3) * 0.3 : 0), sz = _v.z + (i ? (Math.random() - 0.5) * 0.35 : 0);
+      const h = raycastWorld(x, y, z, sx, sy, sz, 4.2);
+      if (!h) continue;
+      any = true;
+      const fall = Math.max(0.55, 1 - h.dist / 6);
+      this.placeBlood(h.x, h.y, h.z, h.nx, h.ny, h.nz, (headshot ? (i ? 0.45 : 1.05) : 0.75) * fall);
+    }
+    if (!any && (y < 1.2 || Math.random() < 0.5)) this.placeBlood(x + dir.x * 0.6, 0.0, z + dir.z * 0.6, 0, 1, 0, 0.5);
   }
 
   placeBlood(x, y, z, nx, ny, nz, size) {

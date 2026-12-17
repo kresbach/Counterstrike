@@ -23,7 +23,7 @@ export class BotBrain {
     this.pauseUntil = 0; this.burstLen = 3; this.semiToggle = false;
     this.thinkAt = 0; this.lookAt = null; this.lookUntil = 0; this.heard = null;
     this.stuckCheck = 0; this.stuckPos = new THREE.Vector3(); this.unstickUntil = 0;
-    this.throwPlan = null; this.startDelay = 0; this.role = null; this.site = null; this.routeIdx = null; this.holdKey = null; this.retakeSmoked = false; this.retakeWait = 0; this.dodgeUntil = 0;
+    this.throwPlan = null; this.order = null; this.startDelay = 0; this.role = null; this.site = null; this.routeIdx = null; this.holdKey = null; this.retakeSmoked = false; this.retakeWait = 0; this.dodgeUntil = 0;
     this.glanceAt = 0; this.glanceYaw = 0;
     this.moveDir = null;
     this.mv = null; this.sv = 0; this.speedK = 1; this.dt = 1 / 60;
@@ -278,6 +278,29 @@ export class BotBrain {
     this.wantsMove = false;
     if (e.frozen || now < this.startDelay) { inp.f = 0; inp.s = 0; return; }
     const bomb = g.bomb;
+    // Funkbefehl des Spielers (Folgen / Stellung halten) hat Vorrang, außer beim Entschärfen
+    const o = this.order;
+    if (o && (now > o.until || (o.who && !o.who.alive) || g.defuserBot === e || (e.hasBomb && bomb.state !== 'planted' && siteAt(e.pos.x, e.pos.z)))) this.order = null;
+    else if (o && o.type === 'stay') { inp.f = 0; inp.s = 0; inp.walk = true; return; }
+    else if (o && o.type === 'follow') {
+      const L = o.who;
+      const d = Math.hypot(e.pos.x - L.pos.x, e.pos.z - L.pos.z);
+      // seitlich versetzt hinterher, damit nicht alle auf einem Punkt stehen
+      const side = (e.id % 2 ? 1 : -1) * 1.4, back = o.guard ? 1.2 : 2.4;
+      const fx = -Math.sin(L.yaw), fz = -Math.cos(L.yaw);
+      const goalF = { x: L.pos.x - fx * back + fz * side, z: L.pos.z - fz * back - fx * side };
+      if (d < (o.guard ? 2.6 : 3.6)) {
+        inp.f = 0; inp.s = 0; inp.walk = true;
+        // Deckung: in Blickrichtung des Spielers sichern, sonst nach hinten
+        const s = o.guard ? 1 : -1;
+        this.lookAt = new THREE.Vector3(e.pos.x + fx * 10 * s, e.pos.y + 1.5, e.pos.z + fz * 10 * s); this.lookUntil = now + 0.3;
+        return;
+      }
+      this.wantsMove = true;
+      this.navigate(goalF);
+      if (d < 6 && L.input && L.input.walk) inp.walk = true;
+      return;
+    }
     let goal = null;
     let stopDist = 0.5;
     if (e.team === 'T') {

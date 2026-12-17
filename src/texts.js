@@ -24,6 +24,7 @@ const PH = {
   'Rauch auf die Bombe – ich entschärfe!': 'Smoke on the bomb – I am defusing!',
   'Schalldämpfer aufgesetzt': 'Silencer attached', 'Schalldämpfer abgenommen': 'Silencer removed',
   'Feuerstoß-Modus': 'Burst mode', 'Automatik-Modus': 'Automatic mode', 'Einzelfeuer': 'Semi-automatic',
+  'Halbautomatik': 'Semi-automatic', 'Vollautomatik': 'Full auto',
   'Welt': 'World', 'TOT': 'DEAD', 'Ego-Sicht': 'first person', 'Verfolgerkamera': 'chase camera',
   // ---- Waffen & Ausrüstung ----
   'Messer': 'Knife', 'HE-Granate': 'HE grenade', 'Blendgranate': 'Flashbang', 'Rauchgranate': 'Smoke grenade', 'C4-Sprengsatz': 'C4 explosive',
@@ -44,7 +45,13 @@ const PH = {
   'Tempeltunnel': 'Temple tunnel', 'Treppe': 'Stairs', 'Tunneleingang': 'Tunnel entrance', 'Tunnelhalle': 'Tunnel hall', 'Untere Gasse': 'Lower alley',
   'Unterer Tunnel': 'Lower tunnel', 'Unterhof': 'Lower yard', 'Weg zum langen Gang': 'Way to long corridor', 'Weg zur Hafengasse': 'Way to harbour alley',
   'Weinberggasse': 'Vineyard alley', 'Weinkeller': 'Wine cellar', 'Westbrücke': 'West bridge', 'Westgasse': 'West alley', 'Westpfad': 'West path',
-  'Westtunnel': 'West tunnel', 'Zufahrt': 'Driveway', 'Platz A': 'Site A', 'Platz B': 'Site B', 'Bombenplatz A': 'Bombsite A', 'Bombenplatz B': 'Bombsite B',
+  'Westtunnel': 'West tunnel',
+  'T-Spawn (Talstation)': 'T spawn (valley station)', 'CT-Spawn (Kapelle)': 'CT spawn (chapel)', 'Hohlweg': 'Sunken lane', 'Weg zum Hohlweg': 'Way to sunken lane',
+  'Scheune': 'Barn', 'Scheunentor': 'Barn gate', 'Dorfstraße': 'Village street', 'Dorfplatz': 'Village square', 'Hüttenpfad': 'Hut path',
+  'Brückengasse': 'Bridge alley', 'Waldweg': 'Forest path', 'Holzlager': 'Lumber yard', 'B-Zugang': 'B entrance', 'Kapellenweg': 'Chapel path', 'Friedhofsweg': 'Cemetery path',
+  'T-Spawn (Busdepot)': 'T spawn (bus depot)', 'CT-Spawn (Vorplatz)': 'CT spawn (station square)', 'Ladestraße': 'Loading road', 'Weg zur Ladestraße': 'Way to loading road',
+  'Unterführung': 'Underpass', 'Gleisfeld': 'Rail yard', 'Stellwerk': 'Signal box', 'Hallentor': 'Hall gate', 'Bahnhofstraße': 'Station street',
+  'Westgleis': 'West track', 'Busbahnhof': 'Bus station', 'Postweg': 'Post path', 'Nordeingang': 'North entrance', 'Zufahrt': 'Driveway', 'Platz A': 'Site A', 'Platz B': 'Site B', 'Bombenplatz A': 'Bombsite A', 'Bombenplatz B': 'Bombsite B',
 };
 
 // Muster: [regulärer Ausdruck, Ersetzung (Funktion bekommt die Gruppen)]

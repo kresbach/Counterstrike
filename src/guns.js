@@ -1045,7 +1045,29 @@ export class ViewModel {
     this.kick = Math.max(0, this.kick - dt * 11);
     this.knifeAnim = Math.max(0, this.knifeAnim - dt * 3.2);
     this.cycleAnim = Math.max(0, this.cycleAnim - dt / this.cycleDur);
-    let lower = 0, rotX = 0, rotY = 0, rotZ = 0, back = 0;
+    let lower = 0, rotX = 0, rotY = 0, rotZ = 0, back = 0, shift = 0;
+    // Waffe ansehen: anheben, zur Seite drehen, auf die andere Seite wenden, zurück
+    if (ent.inspectAt) {
+      const knife = this.ud.type === 'knife' || def.type === 'knife';
+      const T = knife ? 2.4 : 3.4;
+      const t = (now - ent.inspectAt) / T;
+      if (t >= 1 || t < 0) ent.inspectAt = 0;
+      else {
+        const ease = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+        const w = Math.min(ease(t / 0.16), ease((1 - t) / 0.16));
+        const flip = ease((t - 0.42) / 0.22);
+        const wob = Math.sin(t * 9) * 0.015 * w;
+        if (knife) {
+          // Klinge drehen, dann einmal um die Längsachse wirbeln
+          const spin = ease((t - 0.35) / 0.3) * Math.PI * 2;
+          rotY += w * 0.7; rotZ += w * (-0.6 + flip * 0.2); rotX += w * 0.25 + wob;
+          rotZ += spin; lower -= w * 0.04; shift -= w * 0.07; back -= w * 0.04;
+        } else {
+          rotY += w * (0.7 - flip * 1.15); rotZ += w * (-0.5 + flip * 0.9); rotX += w * 0.14 + wob;
+          lower -= w * 0.02; shift -= w * 0.05; back -= w * 0.02;
+        }
+      }
+    }
     // Ziehen
     if (now < ent.switchEnd) {
       const t = Math.min(1, (ent.switchEnd - now) / (def.draw || 0.6));
@@ -1133,7 +1155,7 @@ export class ViewModel {
     const bx = Math.sin(this.bob) * 0.01 * bf;
     const g = this.gun;
     g.position.set(
-      b.x + bx + this.swayX,
+      b.x + bx + this.swayX + shift,
       b.y - lower + by + this.swayY - ent.crouchAmt * 0.008 - this.landDip * 0.03,
       b.z + back,
     );

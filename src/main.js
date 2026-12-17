@@ -4,6 +4,9 @@ import { Sound } from './audio.js';
 import { preload } from './textures.js';
 import { createGpuRenderer, gpuAvailable } from './gpu.js';
 import { setLang, applyStatic, t, addTexts } from './i18n.js';
+import { Voice } from './voice.js';
+import { RADIO_GROUPS, issueRadio } from './radio.js';
+import { prebuild, waitPrebuilt, rememberJobs, resetJobLog } from './texpool.js';
 import { tl } from './texts.js';
 import { ACTIONS, DEFAULT_KEYS, keyName } from './keys.js';
 import { XHAIR_DEFAULT, xhairCfg, drawXhair } from './crosshair.js';
@@ -40,8 +43,8 @@ function bindSeg(id, key, num = false, onChange = null) {
     });
   });
 }
-bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optMap', 'map'); bindSeg('optFull', 'full', true); bindSeg('optFps', 'fps', true); bindSeg('optRes', 'res', true); bindSeg('optApi', 'api');
-bindSeg('optRaw', 'raw', true); bindSeg('optInvert', 'invert', true);
+bindSeg('optMap', 'map', false, () => prebuild(opts.map)); bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optFull', 'full', true); bindSeg('optFps', 'fps', true); bindSeg('optRes', 'res', true); bindSeg('optApi', 'api');
+bindSeg('optVoice', 'voice', true); bindSeg('optRaw', 'raw', true); bindSeg('optInvert', 'invert', true);
 bindSeg('optLang', 'lang', false, () => { setLang(opts.lang); refreshTexts(); });
 if (!gpuAvailable()) { const b = document.querySelector('#optApi [data-v="webgpu"]'); if (b) { b.disabled = true; b.title = t('noGpu'); } }
 
@@ -85,7 +88,7 @@ function renderKeyHelp() {
   const k = (a) => '<b>' + keyName(bindOf(a)) + '</b>';
   const mv = ['forward', 'left', 'back', 'right'].map((a) => keyName(bindOf(a))).join('');
   const lines = [t('help1', '<b>' + mv + '</b>'), t('help2'), t('help3', k('jump'), k('crouch')), t('help4', k('walk')), t('help5', k('reload'), k('drop')),
-    t('help6', '<b>' + ['slot1', 'slot5'].map((a) => keyName(bindOf(a))).join('–') + '</b>', k('last')), t('help7', k('use')), t('help8', k('buy')), t('help9')];
+    t('help6', '<b>' + ['slot1', 'slot5'].map((a) => keyName(bindOf(a))).join('–') + '</b>', k('last')), t('help7', k('use')), t('help8', k('buy')), t('help10', k('radioZ'), k('radioX'), k('radioC'), k('inspect')), t('help9')];
   $('keyHelp').innerHTML = lines.map((l) => '<div>' + l + '</div>').join('');
 }
 rebuildKeyMap();
@@ -117,7 +120,7 @@ function refreshTexts() { applyStatic(); renderBinds(); renderKeyHelp(); apiNote
 $('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
 $('optSens').addEventListener('input', (e) => { opts.sens = +e.target.value; $('sensv').textContent = opts.sens.toFixed(2); });
 $('optVol').value = opts.volume;
-$('optVol').addEventListener('input', (e) => { opts.volume = +e.target.value; Sound.setVolume(opts.volume); });
+$('optVol').addEventListener('input', (e) => { opts.volume = +e.target.value; Sound.setVolume(opts.volume); Voice.setVolume(opts.volume); });
 
 let game = null;
 let last = 0;
@@ -146,6 +149,8 @@ function apiNote() {
   if (el) el.textContent = f && opts.api === 'auto' ? t('gpuOff', f) : '';
 }
 setLang(opts.lang); refreshTexts();
+// Texturen der gewählten Karte schon jetzt im Hintergrund vorbereiten
+setTimeout(() => prebuild(opts.map), 300);
 $('optApi').addEventListener('click', () => setTimeout(apiNote, 0));
 
 let texturesReady = false;
@@ -154,14 +159,19 @@ async function startGame(forceGL = false) {
   if (starting) return;
   starting = true;
   saveOpts();
-  Sound.init(); Sound.setVolume(opts.volume);
+  Sound.init(); Sound.setVolume(opts.volume); Voice.setVolume(opts.volume); Voice.setEnabled(opts.voice !== 0);
   if (game) { game.dispose(); game.hud.show(false); game = null; }
   const load = $('loading');
   if (!texturesReady) {
     load.classList.remove('hidden');
-    await preload((f) => { $('loadbar').style.width = Math.round(f * 100) + '%'; $('loadtxt').textContent = t('loadTex', Math.round(f * 100)); });
     texturesReady = true;
   }
+  // Texturen aus den Hintergrund-Threads abwarten (meist schon im Menü fertig), Rest wie früher erzeugen
+  prebuild(opts.map);
+  const prog = (f) => { $('loadbar').style.width = Math.round(f * 100) + '%'; $('loadtxt').textContent = t('loadTex', Math.round(f * 100)); };
+  await waitPrebuilt((f) => { if (f < 1) { load.classList.remove('hidden'); prog(f * 0.9); } });
+  await preload((f) => prog(0.9 + f * 0.1));
+  resetJobLog();
   $('loadtxt').textContent = t('loadMap');
   load.classList.remove('hidden');
   await new Promise((r) => setTimeout(r, 30));
@@ -174,7 +184,8 @@ async function startGame(forceGL = false) {
     const useGL = forceGL || opts.api === 'webgl' || (opts.api === 'auto' && failed);
     const gpu = useGL ? null : await createGpuRenderer(canvas, Q, opts.api === 'tsl-gl');
     game = new Game(canvas, opts, gpu);
-    if (gpu) { $('loadtxt').textContent = t('loadShader'); await game.prewarmAsync(); }
+    $('loadtxt').textContent = t('loadShader');
+    if (gpu) await game.prewarmAsync(); else await game.prewarmGL();
   } finally { load.classList.add('hidden'); starting = false; }
   window.__game = game;
   game.onRequestLock = requestLock;
@@ -193,6 +204,8 @@ async function startGame(forceGL = false) {
     $('gameover').classList.remove('hidden');
   };
   game.start();
+  const mapNow = opts.map;
+  setTimeout(() => { if (game && game.opts.map === mapNow) rememberJobs(mapNow); }, 8000);
   $('menu').classList.add('hidden');
   $('gameover').classList.add('hidden');
   game.hud.show(true);
@@ -267,6 +280,12 @@ addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (radial) {
+    const m = e.code.match(/^(Digit|Numpad)(\d)$/);
+    if (m) { e.preventDefault(); radialPick(+m[2] - 1); return; }
+    if (e.code === 'Escape') { radialClose(); return; }
+    if (act === radial.group && !e.repeat) { radialClose(); return; }
+  }
   if (!locked()) return;
   if (e.ctrlKey && e.code !== 'ControlLeft' && e.code !== 'ControlRight') e.preventDefault();
   if (act || e.code === 'Space') e.preventDefault();
@@ -287,6 +306,8 @@ addEventListener('keydown', (e) => {
     case 'drop': game.playerDrop(); break;
     case 'use': if (game.bomb.state !== 'planted' || p.team !== 'CT') game.playerUse(); break;
     case 'buy': game.hud.openBuy(); clearInput(); break;
+    case 'radioZ': case 'radioX': case 'radioC': radialOpen(act); break;
+    case 'inspect': p.inspect(); break;
   }
 });
 addEventListener('keyup', (e) => {
@@ -295,13 +316,51 @@ addEventListener('keyup', (e) => {
   const act = codeToAction.get(e.code);
   if (act) held.delete(act);
   applyKeys();
+  // Radialmenü: beim Loslassen den angezeigten Eintrag senden (wenn die Maus eine Richtung gewählt hat)
+  if (radial && act === radial.group && radial.sel >= 0 && performance.now() - radial.at > 120) radialPick(radial.sel);
 });
 addEventListener('blur', clearInput);
 
 bindCanvas();
+// ---------- Funk-Radialmenü ----------
+let radial = null;
+function radialOpen(group) {
+  if (!game || !game.player.alive) return;
+  radialClose();
+  const items = RADIO_GROUPS[group];
+  const box = $('radial');
+  const R = 128;
+  box.innerHTML = `<div class="rtitle">${t(group)}</div><div class="rhint">${t('radioHint')}</div>` + items.map((k, i) => {
+    const a = -Math.PI / 2 + (i / items.length) * Math.PI * 2;
+    return `<div class="ritem" data-i="${i}" style="left:${Math.cos(a) * R * 1.55}px;top:${Math.sin(a) * R}px"><b>${i + 1}</b> ${t(k)}</div>`;
+  }).join('');
+  box.classList.remove('hidden');
+  radial = { group, items, x: 0, y: 0, sel: -1, at: performance.now(), box };
+  const i = game.player.input; i.fire = false;
+}
+function radialMove(dx, dy) {
+  radial.x = Math.max(-90, Math.min(90, radial.x + dx)); radial.y = Math.max(-90, Math.min(90, radial.y + dy));
+  const n = radial.items.length;
+  if (Math.hypot(radial.x, radial.y) < 25) radial.sel = -1;
+  else {
+    let a = Math.atan2(radial.y, radial.x) + Math.PI / 2;
+    if (a < 0) a += Math.PI * 2;
+    radial.sel = Math.round(a / (Math.PI * 2 / n)) % n;
+  }
+  radial.box.querySelectorAll('.ritem').forEach((el) => el.classList.toggle('sel', +el.dataset.i === radial.sel));
+}
+function radialPick(i) {
+  if (!radial) return;
+  const key = radial.items[i];
+  radialClose();
+  if (key && game) issueRadio(game, key);
+}
+function radialClose() { if (radial) { radial.box.classList.add('hidden'); radial = null; } }
+
 function onCanvasDown(e) {
   if (!game || !locked()) return;
   if (!game.player.alive) { if (e.button === 0) game.nextSpec(1); if (e.button === 2) game.nextSpec(-1); return; }
+  if (radial) { if (e.button === 0 && radial.sel >= 0) radialPick(radial.sel); else radialClose(); return; }
   if (e.button === 0) game.player.input.fire = true;
   if (e.button === 2) game.player.input.alt = true;
 }
@@ -326,6 +385,7 @@ addEventListener('mousemove', (e) => {
   const p = game.player;
   game.mouseDX += e.movementX; game.mouseDY += e.movementY;
   if (!p.alive || game.paused) return;
+  if (radial) { radialMove(e.movementX, e.movementY); return; }
   let s = 0.0022 * opts.sens;
   const def = p.curDef();
   if (p.zoom && def.zoom) s *= def.zoom[p.zoom - 1] / 90;
