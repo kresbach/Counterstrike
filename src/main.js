@@ -4,6 +4,7 @@ import { Sound } from './audio.js';
 import { preload } from './textures.js';
 import { createGpuRenderer, gpuAvailable } from './gpu.js';
 import { setLang, applyStatic, t, addTexts } from './i18n.js';
+import { tl } from './texts.js';
 import { ACTIONS, DEFAULT_KEYS, keyName } from './keys.js';
 import { XHAIR_DEFAULT, xhairCfg, drawXhair } from './crosshair.js';
 
@@ -188,7 +189,7 @@ async function startGame(forceGL = false) {
   };
   game.onGameOver = (title, text) => {
     document.exitPointerLock && document.exitPointerLock();
-    $('goTitle').textContent = title; $('goText').textContent = text;
+    $('goTitle').textContent = tl(title); $('goText').textContent = tl(text);
     $('gameover').classList.remove('hidden');
   };
   game.start();

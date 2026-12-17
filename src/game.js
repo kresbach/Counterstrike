@@ -2,13 +2,15 @@
 import * as THREE from 'three';
 import { CELL, ROUND, MONEY, BOT_NAMES, PLAYER_R, U, GRAVITY } from './config.js';
 import {
-  raycastWorld, lineOfSight, roofAt, ROOF_H, pointInSolid, SITES, siteAt, SPAWNS, inBuyZone, T_ROUTES, CT_HOLDS, cellH, heightAtWorld, loadMap, MAP,
+  raycastWorld, lineOfSight, roofAt, ROOF_H, pointInSolid, SITES, siteAt, SPAWNS, inBuyZone, T_ROUTES, CT_HOLDS, cellH, heightAtWorld, loadMap, MAP, cellAt,
 } from './map.js';
 import { WEAPONS, EQUIP, newGun } from './weapons.js';
 import { Entity } from './entity.js';
 import { BotBrain } from './bot.js';
 import { createCharacter } from './characters.js';
 import { Tactics } from './tactics.js';
+import { BotMemory } from './memory.js';
+import { t, addTexts } from './i18n.js';
 import { ViewModel, buildGun } from './guns.js';
 import { createSky, makeEnvironment, createLights, createComposer, createDust, SUN_DIR } from './env.js';
 import { setAnisotropy } from './textures.js';
@@ -19,7 +21,7 @@ import { Effects } from './effects.js';
 import { HUD } from './hud.js';
 import { Sound } from './audio.js';
 
-const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
+const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 const HIT_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 };
 
 export class Game {
@@ -238,7 +240,7 @@ export class Game {
     for (const g of this.grenades) this.scene.remove(g.mesh);
     this.grenades = []; this.smokes = [];
     this.spotted.clear();
-    this.bomb.state = 'none'; this.bombMesh.visible = false; this.bombLight.intensity = 0;
+    this.bomb.state = 'none'; this.bomb.site = null; this.bombMesh.visible = false; this.bombLight.intensity = 0;
     this.bombFetcher = null; this.defuserBot = null;
     this.bomb.defuser = null;
     const sp = { T: [...SPAWNS.T].sort(() => Math.random() - 0.5), CT: [...SPAWNS.CT].sort(() => Math.random() - 0.5) };
@@ -270,30 +272,46 @@ export class Game {
   }
 
   planBots() {
-    // Terroristen: gemeinsames Ziel und Route
-    const site = Math.random() < 0.5 ? 'A' : 'B';
+    const M = this.botMem || (this.botMem = new BotMemory());
+    // Terroristen: gemeinsames Ziel und Route – gewählt nach den Erfahrungen dieses Spiels
+    const site = M.chooseSite();
     const routes = T_ROUTES[site];
-    const split = Math.random() < 0.35;
+    const split = routes.length > 1 && Math.random() < 0.35;
+    const main = M.chooseRoute(site, routes.length);
+    const other = routes.length > 1 ? (main + 1) % routes.length : main;
     const ts = this.entities.filter((e) => e.isBot && e.team === 'T');
     this.tactics.reset();
     const used = [];
     ts.forEach((e, i) => {
-      const ri = split && i % 2 ? 1 : split ? 0 : Math.random() < 0.65 ? 0 : 1;
+      const ri = split ? (i % 2 ? other : main) : (Math.random() < 0.8 ? main : other);
       const r = routes[ri];
       used.push(ri);
       // vorletzter Wegpunkt = Sammelpunkt vor dem Platz
-      e.brain.plan({ site, waypoints: r.map((p, k) => ({ ...p, stage: r.length >= 3 && k === r.length - 2 })), startDelay: this.now + ROUND.freeze + Math.random() * 2.5 });
+      e.brain.plan({ site, routeIdx: ri, waypoints: r.map((p, k) => ({ ...p, stage: r.length >= 3 && k === r.length - 2 })), startDelay: this.now + ROUND.freeze + Math.random() * 2.5 });
     });
     this.tactics.planT(site, used.length ? used : [0]);
-    // Antiterror: verteilen
+    M.startRound(site, used.length ? used : [main]);
+    // Antiterror: nach den bisherigen Angriffen verteilen (mehr Leute auf den bevorzugten Platz),
+    // Posten meiden, an denen schon oft jemand gefallen ist
     const cts = this.entities.filter((e) => e.isBot && e.team === 'CT');
-    const order = ['A', 'B', 'A', 'B', 'MID', 'A', 'B'];
-    const offset = Math.floor(Math.random() * 2);
+    const sites = [];
+    const mid = cts.length >= 4 ? 1 : 0;
+    const rest = cts.length - mid;
+    let nA = Math.round(rest * M.shareA());
+    if (rest >= 2) nA = Math.max(1, Math.min(rest - 1, nA));
+    for (let i = 0; i < nA; i++) sites.push('A');
+    for (let i = nA; i < rest; i++) sites.push('B');
+    if (mid) sites.splice(Math.floor(Math.random() * (sites.length + 1)), 0, 'MID');
+    const taken = new Set();
     cts.forEach((e, i) => {
-      const s = order[(i + offset) % order.length];
+      const s = sites[i] || 'A';
       const holds = CT_HOLDS[s];
-      const h = holds[(i + Math.floor(Math.random() * holds.length)) % holds.length];
-      e.brain.plan({ site: s === 'MID' ? 'A' : s, hold: { pos: h[0], look: h[1], site: s }, startDelay: this.now + ROUND.freeze + Math.random() * 1.5 });
+      const w = holds.map((_, k) => (taken.has(s + k) ? 0.05 : 1) * M.holdWeight(s, k));
+      let sum = w.reduce((a, b) => a + b, 0), r = Math.random() * sum, k = 0;
+      for (; k < w.length - 1; k++) { r -= w[k]; if (r <= 0) break; }
+      taken.add(s + k);
+      const h = holds[k];
+      e.brain.plan({ site: s === 'MID' ? 'A' : s, holdKey: s + k, hold: { pos: h[0], look: h[1], site: s }, startDelay: this.now + ROUND.freeze + Math.random() * 1.5 });
     });
   }
 
@@ -318,6 +336,7 @@ export class Game {
       time: 'Zeit abgelaufen – die Antiterroreinheit gewinnt!',
     }[reason];
     this.hud.center(msg, winner === 'T' ? '#e8b04a' : '#6fa8e8', ROUND.end);
+    if (this.botMem) this.botMem.endRound(winner, this.bomb.site || (this.botMem.cur && this.botMem.cur.site));
     Sound.jingle(winner === this.player.team);
     this.lastWinner = winner;
   }
@@ -420,11 +439,77 @@ export class Game {
     return true;
   }
 
-  botBuy(e) {
+  // Team-Wirtschaft: gemeinsam voll kaufen, sparen (Eco) oder alles einsetzen (Force-Buy)
+  teamBuyMode(team) {
+    const bots = this.entities.filter((e) => e.isBot && e.team === team);
+    if (!bots.length) return 'full';
+    const T = team === 'T';
+    const pistolRound = this.roundNum === 1 || this.roundNum === ROUND.halftime + 1;
+    const fullCost = T ? 3800 : 4600;
+    const avg = bots.reduce((a, e) => a + e.money + (e.primary ? fullCost * 0.7 : 0), 0) / bots.length;
+    const canFull = bots.filter((e) => e.primary || e.money >= fullCost).length / bots.length;
+    let mode;
+    if (pistolRound) mode = 'pistol';
+    else if (canFull >= 0.6 || avg >= fullCost) mode = 'full';
+    else {
+      const enemy = T ? 'CT' : 'T';
+      const matchPoint = this.score[enemy] >= ROUND.winRounds - 1 || this.roundNum === ROUND.halftime || this.roundNum >= ROUND.maxRounds;
+      // Geld in der nächsten Runde, falls diese verloren geht
+      const lossNext = Math.min(MONEY.lossMax, MONEY.lossBase + MONEY.lossStep * (this.lossStreak[team] + 1));
+      const nextAvg = avg + lossNext;
+      if (matchPoint && avg >= 1500) mode = 'force';
+      else if (nextAvg >= fullCost && avg < fullCost * 0.75) mode = 'eco';
+      else if (avg >= 2100) mode = 'force';
+      else mode = 'eco';
+    }
+    this.buyMode = this.buyMode || {};
+    if (this.buyMode[team] !== mode || mode !== 'full') {
+      const caller = bots[Math.floor(Math.random() * bots.length)];
+      const say = { eco: t('rEco'), force: t('rForce'), full: t('rFull'), pistol: null }[mode];
+      if (say) this.tactics.radio(caller, say);
+    }
+    this.buyMode[team] = mode;
+    return mode;
+  }
+
+  // Reiche Bots kaufen ärmeren Mitspielern ein Gewehr mit
+  botDropForMates(bots) {
+    const T = bots[0] && bots[0].team === 'T';
+    const rifle = T ? 'ak47' : 'm4a1', cost = WEAPONS[rifle].price;
+    const poor = bots.filter((e) => !e.primary && e.money < cost + 650);
+    for (const p of poor) {
+      const rich = bots.filter((e) => e !== p && e.money >= cost + 1500).sort((a, b) => b.money - a.money)[0];
+      if (!rich) break;
+      this.addMoney(rich, -cost);
+      p.giveGun(rifle);
+      if (p.money >= 1000 && (p.armor < 60 || !p.helmet)) this.buy(p, 'vesthelm');
+      p.select(p.bestSlot(), true);
+      this.tactics.radio(rich, t('rDrop', p.name.replace(/^BOT /, '')));
+    }
+  }
+
+  botBuy(e, mode = 'full') {
     const T = e.team === 'T';
     const rifle = T ? 'ak47' : 'm4a1';
     const r = Math.random();
     const smart = e.skill ? e.skill.buy : 0.8;
+    // Spar-Runde: höchstens eine Blendgranate oder Weste, Geld für die nächste Runde aufheben
+    if (mode === 'eco' && !e.primary && Math.random() < smart) {
+      if (e.money >= 1600 && Math.random() < 0.3) this.buy(e, 'vest');
+      else if (e.money >= 900 && Math.random() < 0.4) this.buy(e, 'flash');
+      e.select(e.bestSlot(), true);
+      return;
+    }
+    if (mode === 'force' && !e.primary) {
+      // Force-Buy: günstige Hauptwaffe + Weste, Rest in Granaten
+      const opts = T ? ['galil', 'mac10', 'ump45', 'mp5'] : ['famas', 'tmp', 'mp5', 'ump45'];
+      for (const id of opts) { if (e.money >= WEAPONS[id].price + 650) { this.buy(e, id); break; } }
+      if (!e.primary && e.money >= 650) this.buy(e, e.money >= 1300 ? 'deagle' : 'vest');
+      if (e.money >= 650 && e.armor < 60) this.buy(e, e.money >= 1000 ? 'vesthelm' : 'vest');
+      if (e.money >= 300 && Math.random() < 0.5) this.buy(e, T ? 'smoke' : 'flash');
+      e.select(e.bestSlot(), true);
+      return;
+    }
     // Einfache Bots kaufen oft unpassend (zufällige Waffe, keine Weste)
     if (Math.random() > smart && e.money >= 1500 && !e.primary) {
       const opts = ['m3', 'xm1014', 'mp5', 'p90', 'ump45', 'scout', T ? 'mac10' : 'tmp', T ? 'galil' : 'famas', 'm249', T ? 'g3sg1' : 'sg550'];
@@ -603,6 +688,7 @@ export class Game {
 
   kill(v, att, def, hs) {
     v.alive = false; v.hp = 0; v.deaths++;
+    if (this.botMem) this.botMem.died(v);
     v.planting = 0; v.defusing = 0; v.zoom = 0;
     v.deathTime = this.now;
     v.deathDir = Math.random() < 0.5 ? 1 : -1;
@@ -910,6 +996,22 @@ export class Game {
     }
   }
 
+  // Schrittgeräusch mit Untergrund, Richtung und Verdeckung
+  footstep(e) {
+    const own = e === this.viewEntity();
+    if (!own && !this.isNear(e.pos, 34)) return;
+    const cx = Math.floor(e.pos.x / CELL), cz = Math.floor(e.pos.z / CELL);
+    let surf = 'sand';
+    if (e.pos.y > 0.4) surf = MAP.theme === 'hafen' || MAP.id === 'werft' ? 'metal' : 'stone';
+    else if (cellAt(cx, cz) === 'g') surf = 'grass';
+    else if (roofAt(cx, cz) || (MAP.concrete && MAP.concrete(cx, cz)) || (MAP.flag && MAP.flag(cx, cz)) || (MAP.paved && MAP.paved(cx, cz))) surf = 'stone';
+    if (own) { Sound.step(null, true, surf); return; }
+    const lp = this.camera.position;
+    const fp = tmpB.set(e.pos.x, e.pos.y + 0.3, e.pos.z);
+    const occl = !lineOfSight(lp, tmpC.set(e.pos.x, e.pos.y + 1.4, e.pos.z));
+    Sound.step(fp, false, surf, occl);
+  }
+
   onShot(e, def, silenced) {
     if (e === this.player) this.viewmodel.fire();
     else if (this.isNear(e.pos, 60)) {
@@ -1067,7 +1169,12 @@ export class Game {
     // Phasen
     if (this.phase === 'freeze' && !this.botsBought && now > this.roundStart + 0.5) {
       this.botsBought = true;
-      for (const e of this.entities) if (e.isBot) this.botBuy(e);
+      for (const team of ['T', 'CT']) {
+        const mode = this.teamBuyMode(team);
+        const bots = this.entities.filter((e) => e.isBot && e.team === team);
+        for (const e of bots) this.botBuy(e, mode);
+        if (mode === 'full') this.botDropForMates(bots);
+      }
     }
     if (this.phase === 'freeze' && now >= this.phaseEnd) {
       this.phase = 'live'; this.phaseEnd = now + ROUND.time;

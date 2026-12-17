@@ -132,7 +132,7 @@
   <canvas id="radar" width="180" height="180"></canvas>
   <div id="radarlabel"></div>
   <div id="cross"></div>
-  <div id="score" class="panel"><span class="alive tc" id="aliveT">5</span><span class="t" id="scoreT">0</span><span class="rnd" id="round">Runde 1</span><span class="ct" id="scoreCT">0</span><span class="alive ctc" id="aliveCT">5</span></div>
+  <div id="score" class="panel"><span class="alive tc" id="aliveT">5</span><span class="t" id="scoreT">0</span><span class="rnd" id="round"></span><span class="ct" id="scoreCT">0</span><span class="alive ctc" id="aliveCT">5</span></div>
   <div id="killfeed"></div>
   <div id="radio"></div>
   <div id="perf" class="hidden"></div>
@@ -141,7 +141,7 @@
   <div id="timer" class="panel big">1:55</div>
   <div id="money" class="panel big">$800<span class="delta" id="mdelta"></span></div>
   <div id="ammo" class="panel"><div class="wname" id="wname"></div><span class="big" id="mag">12</span> <span class="res" id="res">/ 100</span></div>
-  <div id="bombicon" class="panel hidden">💣 Bombe</div>
+  <div id="bombicon" class="panel hidden" data-i18n="bombIcon">💣 Bombe</div>
   <div id="buyicon" class="panel hidden">🛒 Kaufzone [B]</div>
   <div id="center"></div>
   <div id="notice"></div>
@@ -212,10 +212,10 @@
 
 <div id="pause" class="screen hidden">
   <div class="card" style="text-align:center">
-    <h1 style="font-size:36px">PAUSE</h1>
-    <p>Klicke, um weiterzuspielen.</p>
-    <button class="btn primary" id="resumeBtn">Weiter</button>
-    <button class="btn" id="quitBtn" style="margin-left:10px">Hauptmenü</button>
+    <h1 style="font-size:36px" data-i18n="pauseTitle">PAUSE</h1>
+    <p data-i18n="pauseText">Klicke, um weiterzuspielen.</p>
+    <button class="btn primary" id="resumeBtn" data-i18n="resume">Weiter</button>
+    <button class="btn" id="quitBtn" style="margin-left:10px" data-i18n="quit">Hauptmenü</button>
   </div>
 </div>
 
@@ -224,7 +224,7 @@
   <div class="card" style="text-align:center">
     <h1 id="goTitle" style="font-size:36px"></h1>
     <p id="goText"></p>
-    <button class="btn primary" id="againBtn">Nochmal spielen</button>
+    <button class="btn primary" id="againBtn" data-i18n="again">Nochmal spielen</button>
   </div>
 </div>
 

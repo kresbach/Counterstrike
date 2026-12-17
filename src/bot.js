@@ -23,7 +23,7 @@ export class BotBrain {
     this.pauseUntil = 0; this.burstLen = 3; this.semiToggle = false;
     this.thinkAt = 0; this.lookAt = null; this.lookUntil = 0; this.heard = null;
     this.stuckCheck = 0; this.stuckPos = new THREE.Vector3(); this.unstickUntil = 0;
-    this.throwPlan = null; this.startDelay = 0; this.role = null; this.site = null; this.retakeSmoked = false; this.retakeWait = 0; this.dodgeUntil = 0;
+    this.throwPlan = null; this.startDelay = 0; this.role = null; this.site = null; this.routeIdx = null; this.holdKey = null; this.retakeSmoked = false; this.retakeWait = 0; this.dodgeUntil = 0;
     this.glanceAt = 0; this.glanceYaw = 0;
     this.moveDir = null;
     this.mv = null; this.sv = 0; this.speedK = 1; this.dt = 1 / 60;

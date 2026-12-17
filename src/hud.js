@@ -5,6 +5,9 @@ import { weaponIcon, HEADSHOT_ICON, WALLBANG_ICON } from './icons.js';
 import { CELL, ROUND } from './config.js';
 import { W, H, cellAt, SITES } from './map.js';
 import { WEAPONS, EQUIP, BUY_MENU, itemInfo } from './weapons.js';
+import { t as tr } from './i18n.js';
+import { tl } from './texts.js';
+import { DEFAULT_KEYS, keyName } from './keys.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -39,8 +42,8 @@ export class HUD {
     this.radarMap = c; this.radarScale = s;
   }
 
-  notice(text, dur = 2.5) { this.txt(this.el.notice, text); this.noticeUntil = this.g.now + dur; }
-  center(text, color = '#f0e6d0', dur = 3) { this.txt(this.el.center, text); this.el.center.style.color = color; this.centerUntil = this.g.now + dur; }
+  notice(text, dur = 2.5) { this.txt(this.el.notice, tl(text)); this.noticeUntil = this.g.now + dur; }
+  center(text, color = '#f0e6d0', dur = 3) { this.txt(this.el.center, tl(text)); this.el.center.style.color = color; this.centerUntil = this.g.now + dur; }
   moneyDelta(v) { this.txt(this.el.mdelta, (v >= 0 ? '+$' : '-$') + Math.abs(v)); this.el.mdelta.style.color = v >= 0 ? '#8fdc6e' : '#ff6a4a'; this.moneyDeltaUntil = this.g.now + 2.5; }
   hurt(amount, angle) { this.hurtAlpha = Math.min(0.9, this.hurtAlpha + amount / 60); if (angle !== null) { this.hitAlpha = 1; this.hitAngle = angle; } }
 
@@ -51,7 +54,7 @@ export class HUD {
     const tc = (e) => (e.team === 'T' ? 'tc' : 'ctc');
     const esc = (t) => String(t).replace(/[<&>]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]);
     d.innerHTML = (att && att !== vic ? `<span class="${tc(att)}">${esc(att.name)}</span> ` : '') +
-      `<span class="kfw" title="${esc(def ? def.name : 'Welt')}">${weaponIcon(def)}${wallbang ? WALLBANG_ICON : ''}${hs ? HEADSHOT_ICON : ''}</span> <span class="${tc(vic)}">${esc(vic.name)}</span>`;
+      `<span class="kfw" title="${esc(tl(def ? def.name : 'Welt'))}">${weaponIcon(def)}${wallbang ? WALLBANG_ICON : ''}${hs ? HEADSHOT_ICON : ''}</span> <span class="${tc(vic)}">${esc(vic.name)}</span>`;
     this.el.killfeed.prepend(d);
     this.feed.push({ d, t: this.g.now + 6 });
     while (this.el.killfeed.children.length > 6) this.el.killfeed.lastChild.remove();
@@ -59,8 +62,8 @@ export class HUD {
 
   radio(name, text, team) {
     const d = document.createElement('div');
-    d.innerHTML = `<b class="${team === 'T' ? 'tc' : 'ctc'}">${name}</b> <span style="opacity:.7">(Funk)</span>: `;
-    d.appendChild(document.createTextNode(text));
+    d.innerHTML = `<b class="${team === 'T' ? 'tc' : 'ctc'}">${name}</b> <span style="opacity:.7">(${tr('radio')})</span>: `;
+    d.appendChild(document.createTextNode(tl(text)));
     this.el.radio.appendChild(d);
     this.feed.push({ d, t: this.g.now + 5 });
     while (this.el.radio.children.length > 4) this.el.radio.firstChild.remove();
@@ -84,7 +87,7 @@ export class HUD {
     // Munition
     const gun = ve.curGun();
     const def = ve.curDef();
-    this.txt(this.el.wname, def.name + (gun && gun.silenced ? ' (Schalldämpfer)' : '') + (gun && gun.burstMode ? ' (Feuerstoß)' : ''));
+    this.txt(this.el.wname, tl(def.name) + (gun && gun.silenced ? tr('silenced') : '') + (gun && gun.burstMode ? tr('burstMode') : ''));
     if (gun) { this.txt(this.el.mag, gun.mag); this.txt(this.el.res, '/ ' + gun.reserve); }
     else if (def.type === 'grenade') { this.txt(this.el.mag, ve.nades[ve.cur]); this.txt(this.el.res, ''); }
     else { this.txt(this.el.mag, '–'); this.txt(this.el.res, ''); }
@@ -101,13 +104,14 @@ export class HUD {
     this.txt(this.el.scoreT, g.score.T); this.txt(this.el.scoreCT, g.score.CT);
     this.txt(this.el.aliveT, g.entities.filter((e) => e.team === 'T' && e.alive).length + ' ♟');
     this.txt(this.el.aliveCT, '♟ ' + g.entities.filter((e) => e.team === 'CT' && e.alive).length);
-    this.txt(this.el.round, 'Runde ' + g.roundNum);
+    this.txt(this.el.round, tr('round', g.roundNum));
     if (now > this.centerUntil) this.txt(this.el.center, '');
     if (now > this.noticeUntil) this.txt(this.el.notice, '');
     for (const f of this.feed) if (now > f.t) f.d.remove();
     this.feed = this.feed.filter((f) => now <= f.t);
     this.el.bombicon.classList.toggle('hidden', !(p.alive && p.hasBomb));
     this.el.buyicon.classList.toggle('hidden', !g.canBuy(p));
+    if (g.canBuy(p)) this.txt(this.el.buyicon, tr('buyIcon', this.buyKeyLabel()));
     if (this.buyOpen && !g.canBuy(p)) this.closeBuy();
     // Fadenkreuz
     const scoped = ve.zoom > 0 && def.type === 'sniper';
@@ -137,23 +141,23 @@ export class HUD {
     if (p.planting) { prog = (now - p.planting) / ROUND.plant; label = 'Bombe wird gelegt …'; }
     if (p.defusing) { prog = (now - p.defusing) / (p.hasKit ? ROUND.defuseKit : ROUND.defuse); label = 'Bombe wird entschärft …'; }
     this.el.progress.classList.toggle('hidden', prog === null);
-    this.txt(this.el.progresslabel, label);
+    this.txt(this.el.progresslabel, tl(label));
     if (prog !== null) this.el.progress.firstChild.style.width = Math.min(100, prog * 100) + '%';
     // Zuschauer
     if (!p.alive) {
       const tgt = g.specTarget;
-      this.txt(this.el.spec, tgt ? `Zuschauer: ${tgt.name} · ${Math.ceil(tgt.hp)} HP · ${tgt.curDef().name}  —  Linksklick/Rechtsklick: Spieler wechseln · Leertaste: ${g.specThird ? 'Ego-Sicht' : 'Verfolgerkamera'}` : 'Du bist tot – warte auf die nächste Runde');
+      this.txt(this.el.spec, tgt ? tr('spec', tgt.name, Math.ceil(tgt.hp), tl(tgt.curDef().name), tl(g.specThird ? 'Ego-Sicht' : 'Verfolgerkamera')) : tl('Du bist tot – warte auf die nächste Runde'));
     } else this.txt(this.el.spec, '');
     // Zielname
     const tn = g.aimedEntity;
     if (tn) {
-      const html = tn.team === p.team ? `<span class="${tn.team === 'T' ? 'tc' : 'ctc'}">Teamkamerad: ${tn.name} · ${Math.ceil(tn.hp)} HP</span>` : `<span style="color:#ff6a4a">Gegner: ${tn.name}${tn.skill ? ' (' + tn.skill.label + ')' : ''}</span>`;
+      const html = tn.team === p.team ? `<span class="${tn.team === 'T' ? 'tc' : 'ctc'}">${tr('mate', tn.name, Math.ceil(tn.hp))}</span>` : `<span style="color:#ff6a4a">${tr('foe', tn.name)}${tn.skill ? ' (' + tl(tn.skill.label) + ')' : ''}</span>`;
       if (this.el.targetname._t !== html) { this.el.targetname._t = html; this.el.targetname.innerHTML = html; }
     } else this.txt(this.el.targetname, '');
     // Radar mit ~30 Hz zeichnen
     this.radarT = (this.radarT || 0) + dt;
     if (this.radarT >= 1 / 30) { this.radarT = 0; this.drawRadar(ve); }
-    this.txt(this.el.radarlabel, g.locationName(ve.pos));
+    this.txt(this.el.radarlabel, tl(g.locationName(ve.pos)));
   }
 
   drawRadar(ve) {
@@ -186,6 +190,8 @@ export class HUD {
     c.beginPath(); c.moveTo(S / 2, S / 2 - 7); c.lineTo(S / 2 - 5, S / 2 + 5); c.lineTo(S / 2 + 5, S / 2 + 5); c.fill();
   }
 
+  buyKeyLabel() { const k = this.g.opts && this.g.opts.keys; return keyName((k && k.buy) || DEFAULT_KEYS.buy); }
+
   // ---------- Kaufmenü ----------
   toggleBuy() { if (this.buyOpen) this.closeBuy(); else this.openBuy(); }
   openBuy() {
@@ -215,20 +221,20 @@ export class HUD {
   hasTenth() { const c = BUY_MENU[this.buyCat]; return !!(c && c.items && c.items.length >= 10); }
   renderBuy() {
     const p = this.g.player, el = this.el.buy;
-    const cats = BUY_MENU.map((c, i) => `<div class="row ${i === this.buyCat ? 'sel' : ''}" data-cat="${i}"><span><span class="key">${i + 1}</span>${c.name}</span></div>`).join('');
-    let items = '<h2>Wähle eine Kategorie</h2><div class="stats">Kaufe mit Mausklick oder Zifferntasten. Kaufen ist nur in der Kaufzone und in den ersten Sekunden der Runde möglich.</div>';
+    const cats = BUY_MENU.map((c, i) => `<div class="row ${i === this.buyCat ? 'sel' : ''}" data-cat="${i}"><span><span class="key">${i + 1}</span>${tl(c.name)}</span></div>`).join('');
+    let items = `<h2>${tr('buyChoose')}</h2><div class="stats">${tr('buyInfo')}</div>`;
     if (this.buyCat >= 0) {
       const cat = BUY_MENU[this.buyCat];
-      items = `<h2>${cat.name}</h2>` + cat.items.map((id, i) => {
+      items = `<h2>${tl(cat.name)}</h2>` + cat.items.map((id, i) => {
         const info = itemInfo(id);
         const ok = this.g.canBuyItem(p, id);
-        const teamTag = info.team ? ` <span style="opacity:.6;font-size:12px">(${info.team === 'T' ? 'nur T' : 'nur CT'})</span>` : '';
-        return `<div class="row ${ok === true ? '' : 'off'}" data-item="${id}" title="${ok === true ? '' : ok}"><span><span class="key">${(i + 1) % 10}</span>${info.name}${teamTag}</span><span class="price">$${info.price}</span></div>`;
+        const teamTag = info.team ? ` <span style="opacity:.6;font-size:12px">(${tr(info.team === 'T' ? 'onlyT' : 'onlyCT')})</span>` : '';
+        return `<div class="row ${ok === true ? '' : 'off'}" data-item="${id}" title="${ok === true ? '' : tl(ok)}"><span><span class="key">${(i + 1) % 10}</span>${tl(info.name)}${teamTag}</span><span class="price">$${info.price}</span></div>`;
       }).join('');
       const first = WEAPONS[cat.items[0]];
-      if (first && first.dmg) items += `<div class="stats">Schaden · Magazin · Preis siehe Liste. Rechtsklick: Zoom / Schalldämpfer / Feuerstoß je nach Waffe.</div>`;
+      if (first && first.dmg) items += `<div class="stats">${tr('buyStats')}</div>`;
     }
-    el.innerHTML = `<div class="cats"><h2>Kaufmenü · $${p.money}</h2>${cats}<div class="foot">[B] oder [Esc] schließen · [Rücktaste] zurück</div></div><div class="items">${items}</div>`;
+    el.innerHTML = `<div class="cats"><h2>${tr('buyTitle', p.money)}</h2>${cats}<div class="foot">${tr('buyFoot', this.buyKeyLabel())}</div></div><div class="items">${items}</div>`;
     el.querySelectorAll('[data-cat]').forEach((r) => r.addEventListener('click', () => { this.buyKey(+r.dataset.cat + 1); }));
     el.querySelectorAll('[data-item]').forEach((r) => r.addEventListener('click', () => {
       if (this.g.buy(p, r.dataset.item)) this.closeBuy(); else this.renderBuy();
@@ -242,10 +248,10 @@ export class HUD {
     const g = this.g;
     const tbl = (team) => {
       const list = g.entities.filter((e) => e.team === team).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-      const rows = list.map((e) => `<tr class="${e.alive ? '' : 'dead'} ${e === g.player ? 'me' : ''}"><td>${e.name}${e.skill ? ` <span class="lvl lvl-${e.skill.key}">${e.skill.label}</span>` : ''}${e.hasBomb && g.player.team === 'T' ? ' 💣' : ''}</td><td>${e.alive ? '' : 'TOT'}</td><td>${e.kills}</td><td>${e.deaths}</td><td>${team === g.player.team ? '$' + e.money : ''}</td></tr>`).join('');
-      return `<h3 class="${team === 'T' ? 'tc' : 'ctc'}">${team === 'T' ? 'Terroristen' : 'Antiterroreinheit'} – ${g.score[team]}</h3><table><tr><th>Name</th><th></th><th>Kills</th><th>Tode</th><th>Geld</th></tr>${rows}</table>`;
+      const rows = list.map((e) => `<tr class="${e.alive ? '' : 'dead'} ${e === g.player ? 'me' : ''}"><td>${e.name}${e.skill ? ` <span class="lvl lvl-${e.skill.key}">${tl(e.skill.label)}</span>` : ''}${e.hasBomb && g.player.team === 'T' ? ' 💣' : ''}</td><td>${e.alive ? '' : tl('TOT')}</td><td>${e.kills}</td><td>${e.deaths}</td><td>${team === g.player.team ? '$' + e.money : ''}</td></tr>`).join('');
+      return `<h3 class="${team === 'T' ? 'tc' : 'ctc'}">${tr(team === 'T' ? 'teamT' : 'teamCTlong')} – ${g.score[team]}</h3><table><tr><th>${tr('colName')}</th><th></th><th>${tr('colKills')}</th><th>${tr('colDeaths')}</th><th>${tr('colMoney')}</th></tr>${rows}</table>`;
     };
-    this.el.board.innerHTML = tbl('T') + tbl('CT') + `<div style="opacity:.6;font-size:12px">Runde ${g.roundNum} · Gewonnen hat, wer zuerst ${ROUND.winRounds} Runden holt · Seitenwechsel nach ${ROUND.halftime} Runden</div>`;
+    this.el.board.innerHTML = tbl('T') + tbl('CT') + `<div style="opacity:.6;font-size:12px">${tr('boardFoot', g.roundNum, ROUND.winRounds, ROUND.halftime)}</div>`;
   }
 }
 

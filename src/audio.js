@@ -65,6 +65,32 @@ function spatial(pos, ref = 8) {
   return { gain, pan, d };
 }
 
+// Räumlicher Klang mit Kopfbezogener Übertragung (HRTF): Richtung inkl. vorne/hinten/oben.
+// Für leise, taktisch wichtige Geräusche (Schritte). Lautstärke nach Entfernung rechnen wir selbst.
+function outHrtf(pos, ref, vol, occl = false) {
+  const s = spatial(pos, ref);
+  const dry = s.gain * vol * (occl ? 0.5 : 1);
+  if (dry < 0.004 || voices > MAX_VOICES) return { node: null, gain: 0 };
+  const g = ctx.createGain(); g.gain.value = dry;
+  // in das Hörerkoordinatensystem drehen (Hörer schaut nach -Z)
+  const dx = pos.x - listener.x, dy = (pos.y || 0) - (listener.y - 1.2), dz = pos.z - listener.z;
+  const c = Math.cos(listener.yaw), sn = Math.sin(listener.yaw);
+  const rx = dx * c - dz * sn, rz = dx * sn + dz * c;
+  // Kopfschatten: von hinten weniger Höhen (hilft auch über Lautsprecher)
+  const behind = rz > 0 ? Math.min(1, rz / (Math.hypot(rx, rz) + 1e-6)) : 0;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.value = (occl ? 1400 : 9000) * (1 - behind * 0.55);
+  g.connect(lp);
+  if (ctx.createPanner) {
+    const p = ctx.createPanner();
+    p.panningModel = 'HRTF'; p.distanceModel = 'linear'; p.rolloffFactor = 0; p.refDistance = 1; p.maxDistance = 10000;
+    const L = Math.max(1, Math.hypot(rx, dy, rz));
+    if (p.positionX) { p.positionX.value = rx / L * 2; p.positionY.value = dy / L * 2; p.positionZ.value = rz / L * 2; } else p.setPosition(rx / L * 2, dy / L * 2, rz / L * 2);
+    lp.connect(p); p.connect(master);
+  } else lp.connect(master);
+  return { node: g, gain: s.gain };
+}
+
 // Begrenzung gleichzeitiger Stimmen: bei viel Feuer nicht hunderte WebAudio-Knoten erzeugen
 let voices = 0;
 const MAX_VOICES = 56;
@@ -165,12 +191,29 @@ export const Sound = {
   shell(pos) { if (!ctx) return; const o = out(pos, 3, 0.4); const t = ctx.currentTime; tone(o.node, t, 0.04, 700, 'square', 0.2); noise(o.node, t + 0.05, 0.05, 'bandpass', 1800, 2, 0.002, 0.4); },
   draw(pos) { if (!ctx) return; const o = out(pos, 3, 0.35); noise(o.node, ctx.currentTime, 0.12, 'bandpass', 1200, 1.5, 0.01, 0.6, 3000); },
   zoom() { if (!ctx) return; const o = out(null, 1, 0.3); tone(o.node, ctx.currentTime, 0.03, 2400, 'square', 0.2); },
-  step(pos, own) {
+  // Schritte: eigene leise und mittig, fremde räumlich (HRTF) und je nach Untergrund verschieden
+  step(pos, own, surface = 'sand', occl = false) {
     if (!ctx) return;
-    const o = out(pos, own ? 2 : 4, own ? 0.25 : 0.55);
-    if (o.gain < 0.02) return;
-    noise(o.node, ctx.currentTime, 0.07, 'lowpass', 500 + Math.random() * 300, 1, 0.004, 0.9);
-    noise(o.node, ctx.currentTime, 0.04, 'highpass', 4000, 0.7, 0.002, 0.15);
+    const o = own ? out(null, 2, 0.22) : outHrtf(pos, 5, 0.75, occl);
+    if (!o.node || (!own && o.gain < 0.02)) return;
+    const t = ctx.currentTime, r = Math.random();
+    if (surface === 'metal') {
+      tone(o.node, t, 0.09, 180 + r * 40, 'triangle', 0.5, 120);
+      noise(o.node, t, 0.06, 'bandpass', 2600 + r * 500, 3, 0.002, 0.5);
+    } else if (surface === 'stone') {
+      noise(o.node, t, 0.05, 'bandpass', 1100 + r * 400, 1.4, 0.002, 1);
+      noise(o.node, t + 0.012, 0.03, 'highpass', 3500, 0.7, 0.001, 0.35);
+    } else if (surface === 'wood') {
+      noise(o.node, t, 0.07, 'bandpass', 600 + r * 200, 1.6, 0.003, 1);
+      tone(o.node, t, 0.06, 140 + r * 30, 'sine', 0.35);
+    } else if (surface === 'grass') {
+      noise(o.node, t, 0.1, 'bandpass', 2200 + r * 800, 0.8, 0.01, 0.45);
+      noise(o.node, t, 0.06, 'lowpass', 450, 1, 0.004, 0.5);
+    } else {
+      // Sand / Kies: dumpfes Knirschen
+      noise(o.node, t, 0.08, 'lowpass', 520 + r * 280, 1, 0.004, 0.9);
+      noise(o.node, t + 0.01, 0.07, 'bandpass', 3200 + r * 900, 1.2, 0.006, 0.28);
+    }
   },
   land(pos) { if (!ctx) return; const o = out(pos, 3, 0.5); noise(o.node, ctx.currentTime, 0.12, 'lowpass', 350, 1, 0.003, 1); },
   hit(pos, headshot, helmet) {

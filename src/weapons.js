@@ -121,3 +121,31 @@ export function newGun(id) {
   const def = WEAPONS[id];
   return { id, def, mag: def.mag, reserve: def.reserve, silenced: false, burstMode: false };
 }
+
+// ---- Lernbare Rückstoßmuster ----
+// Automatikwaffen folgen bei Dauerfeuer immer demselben Muster: erst steil nach oben, dann in
+// waffentypischen Bögen zur Seite. Wer es kennt, gleicht es mit der Maus aus (nach unten und
+// gegen die Seitenbewegung ziehen). Werte je Schuss: [hoch°, seitlich°] (Ziel des Rückstoßes).
+const patternCache = new Map();
+export function sprayPattern(def) {
+  if (!def.auto || !def.recoil || def.type === 'shotgun') return null;
+  if (patternCache.has(def.id)) return patternCache.get(def.id);
+  let h = 2166136261; for (const ch of def.id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  const rnd = () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h ^= h >>> 13; return ((h >>> 0) % 10000) / 10000; };
+  const [k0, k1, maxUp, , maxSide] = def.recoil;
+  const first = rnd() < 0.5 ? -1 : 1;           // erste Seitenrichtung
+  const waveLen = 7 + Math.floor(rnd() * 5);     // Schüsse je Bogen
+  const out = [];
+  let up = 0;
+  for (let n = 0; n < def.mag; n++) {
+    // senkrechter Anstieg, nach etwa 10 Schüssen am Höchstwert (leichtes Nachwippen)
+    up = Math.min(maxUp, up + k0 * 0.55 + k1 * Math.min(n, 10) * 0.9);
+    const wob = n > 10 ? Math.sin(n * 1.7) * 0.25 : 0;
+    // seitlich: die ersten Schüsse fast gerade, danach Bögen links/rechts
+    const t = Math.max(0, n - 4);
+    const side = first * maxSide * 0.85 * Math.sin((t / waveLen) * Math.PI) * Math.min(1, t / 3);
+    out.push([up + wob, side + (rnd() - 0.5) * 0.12]);
+  }
+  patternCache.set(def.id, out);
+  return out;
+}

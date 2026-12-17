@@ -6,7 +6,7 @@ import {
 } from './config.js';
 import { cellH, roofAt, ROOF_H } from './map.js';
 const DECK = ROOF_H + 0.4; // Oberseite von Dächern/Brücken (begehbar)
-import { WEAPONS, newGun } from './weapons.js';
+import { WEAPONS, newGun, sprayPattern } from './weapons.js';
 import { Sound } from './audio.js';
 
 const DEG = Math.PI / 180;
@@ -172,8 +172,8 @@ export class Entity {
       this.stepAcc += hs * dt;
       if (this.stepAcc > 1.9) {
         this.stepAcc = 0;
-        if (this.isBot) { if (this.game.isNear(this.pos, 30)) Sound.step(this.pos, false); this.game.emitNoise(this, 12); }
-        else { Sound.step(null, true); this.game.emitNoise(this, 12); }
+        this.game.footstep(this);
+        this.game.emitNoise(this, 12);
       }
     }
   }
@@ -257,7 +257,8 @@ export class Entity {
     } else s += def.moveInacc * (sf > 0.35 ? sf : sf * 0.3);
     if (!this.onGround) s += def.airInacc;
     if (this.crouchAmt > 0.5 && this.onGround) s *= 0.75;
-    s += Math.min(this.spray, def.sprayCap) * def.sprayInacc;
+    // mit festem Muster bleibt nur eine kleine Zufallsstreuung (das Muster soll erkennbar sein)
+    s += Math.min(this.spray, def.sprayCap) * def.sprayInacc * (def.auto && def.type !== 'shotgun' ? 0.45 : 1);
     if (this.cur === 'secondary' && this.secondary && this.secondary.silenced) s *= 0.85;
     if (this.cur === 'primary' && this.primary && this.primary.silenced) s *= 0.9;
     return s;
@@ -387,7 +388,17 @@ export class Entity {
       const d = dir.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
       this.game.fireBullet(this, eye, d, def, dmg, i === 0);
     }
-    // Rückstoß
+    // Rückstoß: Automatikwaffen mit festem, lernbarem Muster
+    const pat = sprayPattern(def);
+    if (pat) {
+      const st = pat[Math.min(Math.floor(this.spray), pat.length - 1)];
+      const ck = this.crouchAmt > 0.5 ? 0.8 : 1;
+      this.punchP = st[0] * DEG * ck; this.punchY = st[1] * DEG * ck;
+      this.spray++;
+      if (def.bolt && this.zoom) { this.rezoomLevel = this.zoom; this.zoom = 0; this.rezoomAt = now + def.cycle * 0.85; }
+      this.game.onShot(this, def, silenced);
+      return;
+    }
     const rc = def.recoil;
     const kick = rc[0] + rc[1] * Math.min(this.spray, 12);
     this.punchP = Math.min(rc[2] * DEG, this.punchP + kick * DEG * (this.crouchAmt > 0.5 ? 0.8 : 1));
