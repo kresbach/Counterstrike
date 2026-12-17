@@ -3,13 +3,30 @@ import { Game } from './game.js';
 import { Sound } from './audio.js';
 import { preload } from './textures.js';
 import { createGpuRenderer, gpuAvailable } from './gpu.js';
+import { setLang, applyStatic, t, addTexts } from './i18n.js';
+import { ACTIONS, DEFAULT_KEYS, keyName } from './keys.js';
+import { XHAIR_DEFAULT, xhairCfg, drawXhair } from './crosshair.js';
 
 const $ = (id) => document.getElementById(id);
 let canvas = $('view');
-const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10, map: 'oase', full: 0, fps: 0, res: 0, api: 'auto' };
+const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10, map: 'oase', full: 0, fps: 0, res: 0, api: 'auto',
+  lang: (navigator.language || 'de').startsWith('de') ? 'de' : 'en', raw: 1, invert: 0, keys: {}, xhair: {} };
 try { Object.assign(opts, JSON.parse(localStorage.getItem('sandsturm-opts') || '{}')); } catch { /* egal */ }
+const saveOpts = () => { try { localStorage.setItem('sandsturm-opts', JSON.stringify(opts)); } catch { /* egal */ } };
 
-function bindSeg(id, key, num = false) {
+addTexts({
+  loadTex: 'Texturen werden erzeugt … {0} %', loadMap: 'Karte wird gebaut …', loadShader: 'Shader werden übersetzt …',
+  noGpu: 'Dieser Browser unterstützt kein WebGPU',
+  gpuOff: 'WebGPU wurde hier automatisch abgeschaltet ({0}). Zum erneuten Versuch „WebGPU“ wählen.',
+  gpuFail: 'WebGPU lieferte auf diesem Gerät kein Bild ({0}). Das Spiel läuft jetzt mit WebGL.',
+}, {
+  loadTex: 'Generating textures … {0} %', loadMap: 'Building map …', loadShader: 'Compiling shaders …',
+  noGpu: 'This browser does not support WebGPU',
+  gpuOff: 'WebGPU was switched off automatically here ({0}). Choose “WebGPU” to try again.',
+  gpuFail: 'WebGPU produced no image on this device ({0}). The game now runs with WebGL.',
+});
+
+function bindSeg(id, key, num = false, onChange = null) {
   const el = $(id);
   el.querySelectorAll('button').forEach((b) => {
     b.classList.toggle('on', String(opts[key]) === b.dataset.v);
@@ -17,11 +34,85 @@ function bindSeg(id, key, num = false) {
       el.querySelectorAll('button').forEach((x) => x.classList.remove('on'));
       b.classList.add('on');
       opts[key] = num ? +b.dataset.v : b.dataset.v;
+      saveOpts();
+      if (onChange) onChange();
     });
   });
 }
 bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optMap', 'map'); bindSeg('optFull', 'full', true); bindSeg('optFps', 'fps', true); bindSeg('optRes', 'res', true); bindSeg('optApi', 'api');
-if (!gpuAvailable()) { const b = document.querySelector('#optApi [data-v="webgpu"]'); if (b) { b.disabled = true; b.title = 'Dieser Browser unterstützt kein WebGPU'; } }
+bindSeg('optRaw', 'raw', true); bindSeg('optInvert', 'invert', true);
+bindSeg('optLang', 'lang', false, () => { setLang(opts.lang); refreshTexts(); });
+if (!gpuAvailable()) { const b = document.querySelector('#optApi [data-v="webgpu"]'); if (b) { b.disabled = true; b.title = t('noGpu'); } }
+
+// ---------- Reiter ----------
+document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('hidden', x.id !== 'tab-' + b.dataset.tab));
+}));
+
+// ---------- Tastenbelegung ----------
+const bindOf = (a) => opts.keys[a] || DEFAULT_KEYS[a];
+let codeToAction = new Map();
+function rebuildKeyMap() { codeToAction = new Map(ACTIONS.map(([a]) => [bindOf(a), a])); }
+let waitingBind = null;
+function renderBinds() {
+  const box = $('binds'); box.innerHTML = '';
+  const used = new Map();
+  for (const [a] of ACTIONS) used.set(bindOf(a), (used.get(bindOf(a)) || 0) + 1);
+  for (const [a] of ACTIONS) {
+    const row = document.createElement('div'); row.className = 'b';
+    const l = document.createElement('span'); l.textContent = t('k_' + a);
+    const btn = document.createElement('button');
+    btn.textContent = waitingBind === a ? t('key_wait') : keyName(bindOf(a));
+    if (waitingBind === a) btn.classList.add('wait');
+    if (used.get(bindOf(a)) > 1) btn.classList.add('dup');
+    btn.addEventListener('click', () => { waitingBind = waitingBind === a ? null : a; renderBinds(); });
+    row.append(l, btn); box.appendChild(row);
+  }
+}
+addEventListener('keydown', (e) => {
+  if (!waitingBind) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (e.code !== 'Escape' && e.code !== 'Tab') {
+    if (e.code === DEFAULT_KEYS[waitingBind]) delete opts.keys[waitingBind]; else opts.keys[waitingBind] = e.code;
+    saveOpts(); rebuildKeyMap(); renderKeyHelp();
+  }
+  waitingBind = null; renderBinds();
+}, true);
+$('bindReset').addEventListener('click', () => { opts.keys = {}; saveOpts(); rebuildKeyMap(); renderBinds(); renderKeyHelp(); });
+function renderKeyHelp() {
+  const k = (a) => '<b>' + keyName(bindOf(a)) + '</b>';
+  const mv = ['forward', 'left', 'back', 'right'].map((a) => keyName(bindOf(a))).join('');
+  const lines = [t('help1', '<b>' + mv + '</b>'), t('help2'), t('help3', k('jump'), k('crouch')), t('help4', k('walk')), t('help5', k('reload'), k('drop')),
+    t('help6', '<b>' + ['slot1', 'slot5'].map((a) => keyName(bindOf(a))).join('–') + '</b>', k('last')), t('help7', k('use')), t('help8', k('buy')), t('help9')];
+  $('keyHelp').innerHTML = lines.map((l) => '<div>' + l + '</div>').join('');
+}
+rebuildKeyMap();
+
+// ---------- Fadenkreuz ----------
+function xhairUI() {
+  const c = xhairCfg(opts);
+  const rng = (id, key, fmt = (v) => v) => {
+    const el = $(id); el.value = c[key]; $(id + 'V').textContent = fmt(c[key]);
+    el.oninput = () => { opts.xhair = { ...xhairCfg(opts), [key]: +el.value }; $(id + 'V').textContent = fmt(+el.value); saveOpts(); drawXhair($('xprevc'), xhairCfg(opts)); };
+  };
+  rng('xLen', 'len'); rng('xThick', 'thick'); rng('xGap', 'gap'); rng('xAlpha', 'alpha', (v) => Math.round(v * 100) + ' %');
+  const seg = (id, key, num) => {
+    $(id).querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('on', String(c[key]) === b.dataset.v);
+      b.onclick = () => {
+        $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        opts.xhair = { ...xhairCfg(opts), [key]: num ? +b.dataset.v : b.dataset.v }; saveOpts(); drawXhair($('xprevc'), xhairCfg(opts));
+      };
+    });
+  };
+  seg('xColor', 'color', false); seg('xDot', 'dot', true); seg('xOutline', 'outline', true); seg('xDyn', 'dyn', true);
+  drawXhair($('xprevc'), c);
+}
+$('xReset').addEventListener('click', () => { opts.xhair = { ...XHAIR_DEFAULT }; saveOpts(); xhairUI(); });
+xhairUI();
+
+function refreshTexts() { applyStatic(); renderBinds(); renderKeyHelp(); apiNote(); }
 $('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
 $('optSens').addEventListener('input', (e) => { opts.sens = +e.target.value; $('sensv').textContent = opts.sens.toFixed(2); });
 $('optVol').value = opts.volume;
@@ -35,7 +126,8 @@ const keys = new Set();
 function locked() { return document.pointerLockElement === canvas; }
 function requestLock() {
   try {
-    const r = canvas.requestPointerLock({ unadjustedMovement: true });
+    // rohe Mauseingabe = ohne Mausbeschleunigung des Systems (falls vom Browser unterstützt)
+    const r = canvas.requestPointerLock(opts.raw ? { unadjustedMovement: true } : {});
     if (r && r.catch) r.catch(() => { try { canvas.requestPointerLock(); } catch { /* egal */ } });
   } catch { try { canvas.requestPointerLock(); } catch { /* egal */ } }
 }
@@ -50,9 +142,9 @@ function notice(text) {
 function apiNote() {
   const f = localStorage.getItem('sandsturm-gpu-failed');
   const el = $('apiNote');
-  if (el) el.textContent = f && opts.api === 'auto' ? 'WebGPU wurde hier automatisch abgeschaltet (' + f + '). Zum erneuten Versuch „WebGPU“ wählen.' : '';
+  if (el) el.textContent = f && opts.api === 'auto' ? t('gpuOff', f) : '';
 }
-apiNote();
+setLang(opts.lang); refreshTexts();
 $('optApi').addEventListener('click', () => setTimeout(apiNote, 0));
 
 let texturesReady = false;
@@ -60,16 +152,16 @@ let starting = false;
 async function startGame(forceGL = false) {
   if (starting) return;
   starting = true;
-  localStorage.setItem('sandsturm-opts', JSON.stringify(opts));
+  saveOpts();
   Sound.init(); Sound.setVolume(opts.volume);
   if (game) { game.dispose(); game.hud.show(false); game = null; }
   const load = $('loading');
   if (!texturesReady) {
     load.classList.remove('hidden');
-    await preload((f) => { $('loadbar').style.width = Math.round(f * 100) + '%'; $('loadtxt').textContent = 'Texturen werden erzeugt … ' + Math.round(f * 100) + ' %'; });
+    await preload((f) => { $('loadbar').style.width = Math.round(f * 100) + '%'; $('loadtxt').textContent = t('loadTex', Math.round(f * 100)); });
     texturesReady = true;
   }
-  $('loadtxt').textContent = 'Karte wird gebaut …';
+  $('loadtxt').textContent = t('loadMap');
   load.classList.remove('hidden');
   await new Promise((r) => setTimeout(r, 30));
   try {
@@ -81,7 +173,7 @@ async function startGame(forceGL = false) {
     const useGL = forceGL || opts.api === 'webgl' || (opts.api === 'auto' && failed);
     const gpu = useGL ? null : await createGpuRenderer(canvas, Q, opts.api === 'tsl-gl');
     game = new Game(canvas, opts, gpu);
-    if (gpu) { $('loadtxt').textContent = 'Shader werden übersetzt …'; await game.prewarmAsync(); }
+    if (gpu) { $('loadtxt').textContent = t('loadShader'); await game.prewarmAsync(); }
   } finally { load.classList.add('hidden'); starting = false; }
   window.__game = game;
   game.onRequestLock = requestLock;
@@ -91,7 +183,7 @@ async function startGame(forceGL = false) {
     console.warn('WebGPU abgeschaltet:', reason);
     setTimeout(async () => {
       await startGame(true);
-      notice('WebGPU lieferte auf diesem Gerät kein Bild (' + reason + '). Das Spiel läuft jetzt mit WebGL.');
+      notice(t('gpuFail', reason));
     }, 0);
   };
   game.onGameOver = (title, text) => {
@@ -136,30 +228,33 @@ function bindCanvas() {
 }
 
 function clearInput() {
-  keys.clear();
+  keys.clear(); held.clear();
   if (!game) return;
   const i = game.player.input;
   i.f = i.s = 0; i.fire = i.alt = i.jump = i.crouch = i.walk = i.use = false;
 }
 
+// gedrückte Aktionen (über die Tastenbelegung); Strg und rechte Shift-Taste wirken zusätzlich fest
+const held = new Set();
 function applyKeys() {
   if (!game) return;
   const i = game.player.input;
-  i.f = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-  i.s = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-  i.jump = keys.has('Space');
-  i.crouch = keys.has('KeyC') || keys.has('ControlLeft') || keys.has('ControlRight');
-  i.walk = keys.has('ShiftLeft') || keys.has('ShiftRight');
-  i.use = keys.has('KeyE');
+  i.f = (held.has('forward') ? 1 : 0) - (held.has('back') ? 1 : 0);
+  i.s = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0);
+  i.jump = held.has('jump');
+  i.crouch = held.has('crouch') || keys.has('ControlLeft') || keys.has('ControlRight');
+  i.walk = held.has('walk') || keys.has('ShiftRight');
+  i.use = held.has('use');
 }
 
 addEventListener('keydown', (e) => {
   if (!game || game.over) return;
   const buyOpen = game.hud.buyOpen;
+  const act = codeToAction.get(e.code);
   if (e.code === 'Tab') { e.preventDefault(); boardHeld = true; game.hud.showBoard(true); return; }
   if (buyOpen) {
     e.preventDefault();
-    if (e.code === 'KeyB' || e.code === 'Escape') { game.hud.closeBuy(e.code === 'KeyB'); if (e.code === 'Escape') { game.paused = true; $('pause').classList.remove('hidden'); } return; }
+    if (act === 'buy' || e.code === 'Escape') { game.hud.closeBuy(act === 'buy'); if (e.code === 'Escape') { game.paused = true; $('pause').classList.remove('hidden'); } return; }
     const m = e.code.match(/^(Digit|Numpad)(\d)$/);
     if (e.code === 'Backspace') { game.hud.buyCat = -1; game.hud.renderBuy(); return; }
     if (m) {
@@ -173,28 +268,31 @@ addEventListener('keydown', (e) => {
   }
   if (!locked()) return;
   if (e.ctrlKey && e.code !== 'ControlLeft' && e.code !== 'ControlRight') e.preventDefault();
-  if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
+  if (act || e.code === 'Space') e.preventDefault();
   keys.add(e.code);
+  if (act) held.add(act);
   applyKeys();
   const p = game.player;
   if (e.repeat) return;
-  if (!p.alive && e.code === 'Space') { game.specThird = !game.specThird; return; }
-  switch (e.code) {
-    case 'Digit1': p.select('primary'); break;
-    case 'Digit2': p.select('secondary'); break;
-    case 'Digit3': p.select('knife'); break;
-    case 'Digit4': if (['he', 'flash', 'smoke'].includes(p.cur)) p.cycleNade(); else { const n = ['he', 'flash', 'smoke'].find((x) => p.nades[x] > 0); if (n) p.select(n); } break;
-    case 'Digit5': p.select('c4'); break;
-    case 'KeyQ': if (p.hasSlot(p.last)) p.select(p.last); break;
-    case 'KeyR': p.input.reload = true; break;
-    case 'KeyG': game.playerDrop(); break;
-    case 'KeyE': if (game.bomb.state !== 'planted' || p.team !== 'CT') game.playerUse(); break;
-    case 'KeyB': game.hud.openBuy(); clearInput(); break;
+  if (!p.alive && act === 'jump') { game.specThird = !game.specThird; return; }
+  switch (act) {
+    case 'slot1': p.select('primary'); break;
+    case 'slot2': p.select('secondary'); break;
+    case 'slot3': p.select('knife'); break;
+    case 'slot4': if (['he', 'flash', 'smoke'].includes(p.cur)) p.cycleNade(); else { const n = ['he', 'flash', 'smoke'].find((x) => p.nades[x] > 0); if (n) p.select(n); } break;
+    case 'slot5': p.select('c4'); break;
+    case 'last': if (p.hasSlot(p.last)) p.select(p.last); break;
+    case 'reload': p.input.reload = true; break;
+    case 'drop': game.playerDrop(); break;
+    case 'use': if (game.bomb.state !== 'planted' || p.team !== 'CT') game.playerUse(); break;
+    case 'buy': game.hud.openBuy(); clearInput(); break;
   }
 });
 addEventListener('keyup', (e) => {
   if (e.code === 'Tab') { boardHeld = false; if (game) game.hud.showBoard(false); }
   keys.delete(e.code);
+  const act = codeToAction.get(e.code);
+  if (act) held.delete(act);
   applyKeys();
 });
 addEventListener('blur', clearInput);
@@ -231,7 +329,7 @@ addEventListener('mousemove', (e) => {
   const def = p.curDef();
   if (p.zoom && def.zoom) s *= def.zoom[p.zoom - 1] / 90;
   p.yaw -= e.movementX * s;
-  p.pitch = Math.max(-1.5, Math.min(1.5, p.pitch - e.movementY * s));
+  p.pitch = Math.max(-1.5, Math.min(1.5, p.pitch - e.movementY * s * (opts.invert ? -1 : 1)));
 });
 
 function frame(t) {

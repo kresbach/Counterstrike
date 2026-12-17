@@ -46,7 +46,6 @@
   #radar { position: absolute; top: 12px; left: 12px; border-radius: 50%; border: 2px solid rgba(255, 220, 150, 0.35); background: rgba(10, 10, 8, 0.55); }
   #radarlabel { position: absolute; top: 196px; left: 12px; width: 180px; text-align: center; font-size: 12px; opacity: 0.8; }
   #cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
-  #cross div { position: absolute; background: #6eff6e; box-shadow: 0 0 1px #000; }
   #center { position: absolute; top: 24%; width: 100%; text-align: center; font-size: 34px; font-weight: bold; text-shadow: 0 2px 6px #000; }
   #notice { position: absolute; bottom: 130px; width: 100%; text-align: center; font-size: 17px; text-shadow: 0 1px 3px #000; }
   #targetname { position: absolute; top: 56%; width: 100%; text-align: center; font-size: 15px; text-shadow: 0 1px 3px #000; }
@@ -98,6 +97,27 @@
   @media (max-height: 780px) { .card { padding: 14px 30px; } .card h1 { font-size: 38px; } .keys { margin-top: 8px; line-height: 1.45; } }
   @media (max-width: 520px) { .keys { columns: 1; } }
   input[type=range] { width: 200px; }
+  .tabs { display: flex; gap: 4px; margin: 4px 0 10px; border-bottom: 1px solid rgba(255, 220, 150, 0.25); }
+  .tabs button { background: none; border: 0; border-bottom: 3px solid transparent; color: #f0e6d0; opacity: 0.7; padding: 8px 14px; font: inherit; font-weight: bold; cursor: pointer; }
+  .tabs button.on { opacity: 1; border-bottom-color: #e8b04a; color: #e8b04a; }
+  .tab { min-height: 290px; }
+  .hint { font-size: 12px; opacity: 0.6; margin: -4px 0 8px; }
+  .btn.small { padding: 5px 12px; font-size: 13px; }
+  .binds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 8px 0; }
+  .binds .b { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13.5px; }
+  .binds .b span { opacity: 0.85; }
+  .binds .b button { min-width: 92px; background: rgba(255, 255, 255, 0.07); color: #f0e6d0; border: 1px solid rgba(255, 220, 150, 0.3); padding: 4px 8px; border-radius: 4px; cursor: pointer; font: inherit; font-size: 13px; }
+  .binds .b button.wait { background: #e8b04a; color: #1b1308; }
+  .binds .b button.dup { border-color: #ff6a4a; color: #ffb09a; }
+  .xwrap { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+  .xprev { width: 170px; height: 170px; border-radius: 8px; position: relative; flex: none; background: linear-gradient(180deg, #9fb8cf 0%, #d9c49e 48%, #8c7050 52%, #5e4a34 100%); border: 1px solid rgba(255, 220, 150, 0.3); }
+  .xprev .xc { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+  .xprev .xc div, #cross div { position: absolute; }
+  .xopts { flex: 1; min-width: 260px; }
+  .xopts .opt label { width: 120px; }
+  .xopts input[type=range] { width: 150px; }
+  .seg.colors button { width: 28px; height: 24px; padding: 0; background: var(--c); }
+  .seg.colors button.on { outline: 2px solid #fff; outline-offset: 1px; background: var(--c); }
   #gpuNotice { position: fixed; left: 50%; top: 18px; transform: translate(-50%, -20px); max-width: min(640px, 90vw); padding: 10px 16px; background: rgba(20,16,12,0.88); color: #f0dfc0; border: 1px solid #c9973f; border-radius: 6px; font: 14px/1.4 system-ui, sans-serif; z-index: 10000; opacity: 0; pointer-events: none; transition: opacity .3s, transform .3s; }
   #gpuNotice.show { opacity: 1; transform: translate(-50%, 0); }
   .apinote { font-size: 12px; color: #d9a85a; margin: -4px 0 6px; min-height: 0; }
@@ -111,7 +131,7 @@
   <div id="scope" class="hidden"></div>
   <canvas id="radar" width="180" height="180"></canvas>
   <div id="radarlabel"></div>
-  <div id="cross"><div id="c1"></div><div id="c2"></div><div id="c3"></div><div id="c4"></div></div>
+  <div id="cross"></div>
   <div id="score" class="panel"><span class="alive tc" id="aliveT">5</span><span class="t" id="scoreT">0</span><span class="rnd" id="round">Runde 1</span><span class="ct" id="scoreCT">0</span><span class="alive ctc" id="aliveCT">5</span></div>
   <div id="killfeed"></div>
   <div id="radio"></div>
@@ -140,33 +160,53 @@
 <div id="menu" class="screen">
   <div class="card">
     <h1>SANDSTURM</h1>
-    <div class="sub">Taktik-Shooter · Sechs Karten · Angreifer gegen Verteidiger mit Bots</div>
-    <div class="opt"><label>Karte</label><div class="seg" id="optMap"><button data-v="oase" class="on">Oase (Wüste)</button><button data-v="altstadt">Altstadt (Mittelmeer)</button><button data-v="borgo">Borgo (Toskana)</button><button data-v="tempel">Tempel (Dschungel)</button><button data-v="werft">Werft (Hafen)</button><button data-v="zitadelle">Zitadelle (Wüstenfestung)</button></div></div>
-    <div class="opt"><label>Vollbild</label><div class="seg" id="optFull"><button data-v="0" class="on">Aus</button><button data-v="1">An</button></div></div>
-    <div class="opt"><label>Team</label><div class="seg" id="optTeam"><button data-v="T">Terroristen</button><button data-v="CT">Antiterror</button><button data-v="auto" class="on">Automatisch</button></div></div>
-    <div class="opt"><label>Spieler pro Team</label><div class="seg" id="optSize"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5" class="on">5</button></div></div>
-    <div class="opt"><label>Bot-Schwierigkeit</label><div class="seg" id="optDiff"><button data-v="leicht">Einfach</button><button data-v="normal" class="on">Mittel</button><button data-v="schwer">Schwer</button><button data-v="gemischt">Gemischt</button></div></div>
-    <div class="opt"><label>Startzeit (Waffenkauf)</label><div class="seg" id="optFreeze"><button data-v="3">3 s</button><button data-v="5">5 s</button><button data-v="10" class="on">10 s</button><button data-v="15">15 s</button><button data-v="20">20 s</button></div></div>
-    <div class="opt"><label>Mausempfindlichkeit</label><input type="range" id="optSens" min="0.3" max="4" step="0.05" value="1.4"><span id="sensv">1.40</span></div>
-    <div class="opt"><label>Lautstärke</label><input type="range" id="optVol" min="0" max="1" step="0.05" value="0.6"></div>
-    <div class="opt"><label>Grafik</label><div class="seg" id="optGfx"><button data-v="low">Schnell</button><button data-v="high" class="on">Schön</button><button data-v="ultra">Ultra</button></div></div>
-    <div class="opt"><label>Auflösung</label><div class="seg" id="optRes"><button data-v="0" class="on">Auto</button><button data-v="1">100 %</button><button data-v="0.75">75 %</button><button data-v="0.5">50 %</button></div></div>
-    <div class="opt"><label>Renderer</label><div class="seg" id="optApi"><button data-v="auto" class="on">Auto</button><button data-v="webgpu">WebGPU</button><button data-v="webgl">WebGL</button></div></div>
-    <div class="apinote" id="apiNote"></div>
-    <div class="opt"><label>Leistungsanzeige</label><div class="seg" id="optFps"><button data-v="0" class="on">Aus</button><button data-v="1">An</button></div></div>
-    <button class="btn primary" id="startBtn">Spiel starten</button>
-    <div class="keys">
-      <div><b>WASD</b> Bewegen · <b>Maus</b> Zielen</div>
-      <div><b>Linksklick</b> Schießen</div>
-      <div><b>Rechtsklick</b> Zoom / Schalldämpfer / Feuerstoß</div>
-      <div><b>Leertaste</b> Springen · <b>C / Strg</b> Ducken</div>
-      <div><b>Shift</b> Gehen (leise)</div>
-      <div><b>R</b> Nachladen · <b>G</b> Waffe fallen lassen</div>
-      <div><b>1–5</b> Waffen · <b>Q</b> letzte Waffe · <b>Mausrad</b></div>
-      <div><b>E</b> Bombe legen/entschärfen, aufheben</div>
-      <div><b>B</b> Kaufmenü · <b>Tab</b> Punkteliste</div>
-      <div><b>Esc</b> Pause</div>
+    <div class="sub" data-i18n="sub">Taktik-Shooter · Sechs Karten · Angreifer gegen Verteidiger mit Bots</div>
+    <div class="tabs" id="tabs"><button data-tab="game" class="on" data-i18n="tabGame">Spiel</button><button data-tab="gfx" data-i18n="tabGfx">Grafik</button><button data-tab="ctrl" data-i18n="tabCtrl">Steuerung</button><button data-tab="xhair" data-i18n="tabXhair">Fadenkreuz</button></div>
+    <div class="tab" id="tab-game">
+      <div class="opt"><label data-i18n="lang">Sprache</label><div class="seg" id="optLang"><button data-v="de" class="on">Deutsch</button><button data-v="en">English</button></div></div>
+      <div class="opt"><label data-i18n="map">Karte</label><div class="seg" id="optMap"><button data-v="oase" class="on" data-i18n="mapOase">Oase (Wüste)</button><button data-v="altstadt" data-i18n="mapAltstadt">Altstadt (Mittelmeer)</button><button data-v="borgo" data-i18n="mapBorgo">Borgo (Toskana)</button><button data-v="tempel" data-i18n="mapTempel">Tempel (Dschungel)</button><button data-v="werft" data-i18n="mapWerft">Werft (Hafen)</button><button data-v="zitadelle" data-i18n="mapZitadelle">Zitadelle (Wüstenfestung)</button></div></div>
+      <div class="opt"><label data-i18n="team">Team</label><div class="seg" id="optTeam"><button data-v="T" data-i18n="teamT">Terroristen</button><button data-v="CT" data-i18n="teamCT">Antiterror</button><button data-v="auto" class="on" data-i18n="auto">Automatisch</button></div></div>
+      <div class="opt"><label data-i18n="size">Spieler pro Team</label><div class="seg" id="optSize"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5" class="on">5</button></div></div>
+      <div class="opt"><label data-i18n="diff">Bot-Schwierigkeit</label><div class="seg" id="optDiff"><button data-v="leicht" data-i18n="diffEasy">Einfach</button><button data-v="normal" class="on" data-i18n="diffMid">Mittel</button><button data-v="schwer" data-i18n="diffHard">Schwer</button><button data-v="gemischt" data-i18n="diffMix">Gemischt</button></div></div>
+      <div class="opt"><label data-i18n="freeze">Startzeit (Waffenkauf)</label><div class="seg" id="optFreeze"><button data-v="3">3 s</button><button data-v="5">5 s</button><button data-v="10" class="on">10 s</button><button data-v="15">15 s</button><button data-v="20">20 s</button></div></div>
+      <div class="opt"><label data-i18n="vol">Lautstärke</label><input type="range" id="optVol" min="0" max="1" step="0.05" value="0.6"></div>
     </div>
+    <div class="tab hidden" id="tab-gfx">
+      <div class="opt"><label data-i18n="gfx">Grafik</label><div class="seg" id="optGfx"><button data-v="low" data-i18n="gfxLow">Schnell</button><button data-v="high" class="on" data-i18n="gfxHigh">Schön</button><button data-v="ultra">Ultra</button></div></div>
+      <div class="opt"><label data-i18n="res">Auflösung</label><div class="seg" id="optRes"><button data-v="0" class="on" data-i18n="resAuto">Auto</button><button data-v="1">100 %</button><button data-v="0.75">75 %</button><button data-v="0.5">50 %</button></div></div>
+      <div class="hint" data-i18n="resHint">„Auto“ senkt die Auflösung, sobald die Bildrate unter 60 fällt, und hebt sie bei Reserve wieder an.</div>
+      <div class="opt"><label data-i18n="api">Renderer</label><div class="seg" id="optApi"><button data-v="auto" class="on" data-i18n="resAuto">Auto</button><button data-v="webgpu">WebGPU</button><button data-v="webgl">WebGL</button></div></div>
+      <div class="apinote" id="apiNote"></div>
+      <div class="opt"><label data-i18n="full">Vollbild</label><div class="seg" id="optFull"><button data-v="0" class="on" data-i18n="off">Aus</button><button data-v="1" data-i18n="on">An</button></div></div>
+      <div class="opt"><label data-i18n="fps">Leistungsanzeige</label><div class="seg" id="optFps"><button data-v="0" class="on" data-i18n="off">Aus</button><button data-v="1" data-i18n="on">An</button></div></div>
+    </div>
+    <div class="tab hidden" id="tab-ctrl">
+      <div class="opt"><label data-i18n="sens">Mausempfindlichkeit</label><input type="range" id="optSens" min="0.3" max="4" step="0.05" value="1.4"><span id="sensv">1.40</span></div>
+      <div class="opt"><label data-i18n="raw">Mausbeschleunigung</label><div class="seg" id="optRaw"><button data-v="1" class="on" data-i18n="rawOff">Aus (rohe Eingabe)</button><button data-v="0" data-i18n="rawOn">System</button></div></div>
+      <div class="hint" data-i18n="rawHint">„Aus“ übernimmt die Mausbewegung 1:1 ohne die Beschleunigung des Betriebssystems – gleiche Handbewegung, gleicher Drehwinkel.</div>
+      <div class="opt"><label data-i18n="invert">Maus invertieren</label><div class="seg" id="optInvert"><button data-v="0" class="on" data-i18n="off">Aus</button><button data-v="1" data-i18n="on">An</button></div></div>
+      <div class="binds" id="binds"></div>
+      <div class="hint" data-i18n="bindHint">Auf eine Taste klicken und die neue Taste drücken (Esc bricht ab). Tab, Esc und Mausbuttons sind fest.</div>
+      <button class="btn small" id="bindReset" data-i18n="bindReset">Standardbelegung</button>
+    </div>
+    <div class="tab hidden" id="tab-xhair">
+      <div class="xwrap">
+        <div class="xprev" id="xprev"><div class="xc" id="xprevc"></div></div>
+        <div class="xopts">
+          <div class="opt"><label data-i18n="xLen">Länge</label><input type="range" id="xLen" min="2" max="16" step="1"><span id="xLenV"></span></div>
+          <div class="opt"><label data-i18n="xThick">Dicke</label><input type="range" id="xThick" min="1" max="5" step="0.5"><span id="xThickV"></span></div>
+          <div class="opt"><label data-i18n="xGap">Abstand</label><input type="range" id="xGap" min="0" max="14" step="1"><span id="xGapV"></span></div>
+          <div class="opt"><label data-i18n="xAlpha">Deckkraft</label><input type="range" id="xAlpha" min="0.3" max="1" step="0.05"><span id="xAlphaV"></span></div>
+          <div class="opt"><label data-i18n="xColor">Farbe</label><div class="seg colors" id="xColor"><button data-v="#6eff6e" style="--c:#6eff6e"></button><button data-v="#ffe14a" style="--c:#ffe14a"></button><button data-v="#4ae8ff" style="--c:#4ae8ff"></button><button data-v="#ffffff" style="--c:#ffffff"></button><button data-v="#ff4a4a" style="--c:#ff4a4a"></button><button data-v="#ff5cf0" style="--c:#ff5cf0"></button></div></div>
+          <div class="opt"><label data-i18n="xDot">Mittelpunkt</label><div class="seg" id="xDot"><button data-v="0" data-i18n="off">Aus</button><button data-v="1" data-i18n="on">An</button></div></div>
+          <div class="opt"><label data-i18n="xOutline">Umriss</label><div class="seg" id="xOutline"><button data-v="0" data-i18n="off">Aus</button><button data-v="1" data-i18n="on">An</button></div></div>
+          <div class="opt"><label data-i18n="xDyn">Bewegungsspreizung</label><div class="seg" id="xDyn"><button data-v="0" data-i18n="off">Aus</button><button data-v="1" data-i18n="on">An</button></div></div>
+          <button class="btn small" id="xReset" data-i18n="xReset">Zurücksetzen</button>
+        </div>
+      </div>
+    </div>
+    <button class="btn primary" id="startBtn" data-i18n="start">Spiel starten</button>
+    <div class="keys" id="keyHelp"></div>
   </div>
 </div>
 

@@ -36,32 +36,95 @@ class GB {
   }
 }
 
-// Sammelt Deko-Geometrien pro Material und verschmilzt sie
+// Sammelt Deko-Geometrien pro Material und verschmilzt sie.
+// Detailstufen: abgerundete Bauteile (Fenstersimse, Stürze, Kästen) werden zusätzlich als einfache
+// Quader gesammelt und in Kacheln von LOD_CHUNK Metern zusammengefasst. Nahe Kacheln zeigen die
+// runde Fassung, entfernte die schlichte (rund ein Neuntel der Dreiecke).
+const LOD_CHUNK = 48;
+export const LOD_NEAR = 30;
 class Batch {
-  constructor() { this.parts = new Map(); }
+  constructor() { this.parts = new Map(); this.lodParts = new Map(); }
   add(key, geo, matrix) {
-    let g = geo.index ? geo.clone() : geo.clone();
+    let g = geo.clone();
     g.applyMatrix4(matrix);
     for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+    if (geo instanceof RoundedBoxGeometry) {
+      // schlichte Fassung: Quader mit denselben Maßen
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const bb = geo.boundingBox, sz = bb.getSize(new THREE.Vector3()), c = bb.getCenter(new THREE.Vector3());
+      const lo = new THREE.BoxGeometry(sz.x, sz.y, sz.z).translate(c.x, c.y, c.z).applyMatrix4(matrix);
+      const p = new THREE.Vector3().setFromMatrixPosition(matrix);
+      const ck = key + '|' + Math.floor(p.x / LOD_CHUNK) + '|' + Math.floor(p.z / LOD_CHUNK);
+      if (!this.lodParts.has(ck)) this.lodParts.set(ck, { key, hi: [], lo: [] });
+      const e = this.lodParts.get(ck); e.hi.push(g); e.lo.push(lo);
+      return;
+    }
     if (!this.parts.has(key)) this.parts.set(key, []);
     this.parts.get(key).push(g);
+  }
+  merge(list) {
+    // alles indiziert zusammenfügen (nicht entindizieren: das verdreifacht die Eckpunkte)
+    return mergeGeometries(list.map((g) => { if (!g.index) { const n = g.attributes.position.count; const ix = new (n > 65535 ? Uint32Array : Uint16Array)(n); for (let i = 0; i < n; i++) ix[i] = i; g.setIndex(new THREE.BufferAttribute(ix, 1)); } return g; }), false);
+  }
+  mesh(scene, mats, key, geo, shadow) {
+    const m = new THREE.Mesh(geo, mats[key]);
+    m.name = key;
+    m.castShadow = shadow && !key.startsWith('glass') && !key.startsWith('lamp') && key !== 'cable';
+    m.receiveShadow = true;
+    scene.add(m);
+    return m;
   }
   build(scene, mats, shadow = true) {
     const out = [];
     for (const [key, list] of this.parts) {
-      // alles indiziert zusammenfügen (nicht entindizieren: das verdreifacht die Eckpunkte)
-      const geo = mergeGeometries(list.map((g) => { if (!g.index) { const n = g.attributes.position.count; const ix = new (n > 65535 ? Uint32Array : Uint16Array)(n); for (let i = 0; i < n; i++) ix[i] = i; g.setIndex(new THREE.BufferAttribute(ix, 1)); } return g; }), false);
+      const geo = this.merge(list);
       if (!geo) { console.warn('merge failed', key); continue; }
-      const m = new THREE.Mesh(geo, mats[key]);
-      m.name = key;
-      m.castShadow = shadow && !key.startsWith('glass') && !key.startsWith('lamp') && key !== 'cable';
-      m.receiveShadow = true;
-      scene.add(m); out.push(m);
+      out.push(this.mesh(scene, mats, key, geo, shadow));
+    }
+    // Detailstufen je Kachel
+    this.lods = [];
+    for (const { key, hi, lo } of this.lodParts.values()) {
+      const gh = this.merge(hi), gl = this.merge(lo);
+      if (!gh || !gl) continue;
+      gh.computeBoundingBox();
+      const mh = this.mesh(scene, mats, key, gh, shadow), ml = this.mesh(scene, mats, key, gl, shadow);
+      ml.visible = false;
+      this.lods.push({ hi: mh, lo: ml, box: gh.boundingBox.clone(), near: true, dist: LOD_NEAR });
     }
     return out;
   }
 }
+// Instanzen in Kacheln aufteilen: nahe Kacheln mit der vollen Geometrie, entfernte mit der
+// schlichten (lo) oder – ohne lo – gar nicht (kleines Geröll). Ergebnis landet in LODS.
+let LODS = [];
+const _p = new THREE.Vector3();
+function lodInstances(scene, geo, lo, mat, list, shadow, near = LOD_NEAR) {
+  if (!list.length) return;
+  const chunks = new Map();
+  for (const mm of list) {
+    _p.setFromMatrixPosition(mm);
+    const k = Math.floor(_p.x / LOD_CHUNK) + '|' + Math.floor(_p.z / LOD_CHUNK);
+    if (!chunks.has(k)) chunks.set(k, []);
+    chunks.get(k).push(mm);
+  }
+  const mk = (g, l) => {
+    const im = new THREE.InstancedMesh(g, mat, l.length);
+    l.forEach((mm, i) => im.setMatrixAt(i, mm));
+    im.castShadow = shadow; im.receiveShadow = true;
+    im.computeBoundingSphere(); im.computeBoundingBox();
+    scene.add(im);
+    return im;
+  };
+  for (const l of chunks.values()) {
+    const hi = mk(geo, l);
+    const lw = lo ? mk(lo, l) : null;
+    if (lw) lw.visible = false;
+    LODS.push({ hi, lo: lw, box: hi.boundingBox.clone(), near: true, dist: near });
+  }
+}
+const boxOf = (geo) => { if (!geo.boundingBox) geo.computeBoundingBox(); const b = geo.boundingBox; const sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3()); return new THREE.BoxGeometry(sz.x, sz.y, sz.z).translate(c.x, c.y, c.z); };
+
 const M4 = () => new THREE.Matrix4();
 const mtx = (x, y, z, ry = 0, rx = 0, rz = 0, sx = 1, sy = 1, sz = 1) =>
   M4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')), new THREE.Vector3(sx, sy, sz));
@@ -88,6 +151,7 @@ const THEMES = {
 let TH = THEMES.wueste;
 
 export function buildWorld(scene, quality) {
+  LODS = [];
   TH = THEMES[MAP.theme] || THEMES.wueste;
   const groundTex = TH.ground === 'jungle' ? TX.jungleGround() : TH.ground === 'asphalt' ? TX.asphalt() : TX.sand();
   const T = {
@@ -416,7 +480,7 @@ export function buildWorld(scene, quality) {
     p.userData.base = l.intensity;
     scene.add(p); pl.push(p);
   }
-  return { lights: pl };
+  return { lights: pl, lods: [...(deco.lods || []), ...LODS] };
 }
 
 // ---------------- Deko an Wandflächen ----------------
@@ -625,7 +689,8 @@ function buildGroundDetail(scene, T, paved, quality) {
     scene.add(im);
   };
   addInst(drift, sandMat, drifts, false);
-  rocks.forEach((g, i) => addInst(g, rockMat, stones[i], quality === 'ultra'));
+  // kleines Geröll nur in der Nähe zeichnen
+  rocks.forEach((g, i) => lodInstances(scene, g, null, rockMat, stones[i], quality === 'ultra', 36));
 }
 
 // ---------------- Kisten, Fässer, Sandsäcke ----------------
@@ -714,13 +779,8 @@ function buildProps(scene, T, mats, quality) {
       }
     }
   }
-  const mk = (geo, mat, list) => {
-    if (!list.length) return;
-    const m = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach((mm, i) => m.setMatrixAt(i, mm));
-    m.castShadow = true; m.receiveShadow = true;
-    scene.add(m);
-  };
+  // Kisten und Sandsäcke: in der Ferne schlichte Quader statt abgerundeter Kästen
+  const mk = (geo, mat, list) => lodInstances(scene, geo, geo instanceof RoundedBoxGeometry ? boxOf(geo) : null, mat, list, true, geo instanceof RoundedBoxGeometry ? LOD_NEAR : 1e9);
   for (const { geo, mat, list } of inst.values()) mk(geo, mat, list);
   if (special.length) {
     let geo, matsS;

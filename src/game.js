@@ -103,29 +103,42 @@ export class Game {
     addEventListener('resize', () => this.resize());
   }
 
-  // Dynamische Auflösung: bei niedriger Bildrate Renderauflösung senken, bei Reserve wieder anheben
+  // Dynamische Auflösung („Auto“): Ziel sind flüssige 60 Bilder/s. Gezählt werden verpasste Bilder
+  // (länger als 20 ms ≈ unter 50 fps). Häufen sie sich, sinkt die Renderauflösung sofort um eine Stufe;
+  // läuft es mehrere Fenster lang praktisch ohne Aussetzer, geht sie wieder eine Stufe hoch.
   adaptResolution(dt) {
-    const a = this.adapt || (this.adapt = { acc: 0, n: 0, t: 0, scale: this.fixedRes || 1, blockUp: 0, raisedAt: -99 });
+    const a = this.adapt || (this.adapt = { t: 0, n: 0, miss: 0, good: 0, scale: this.fixedRes || 1, blockUp: 0, raisedAt: -99, cool: 0 });
     if (dt <= 0) return;
     this.updatePerf(dt);
     if (this.fixedRes) return;
-    dt = Math.min(dt, 0.2); // einzelne Hänger nicht überbewerten
-    // Größenwechsel kosten einen Ruckler (Puffer neu anlegen): nur selten und mit klarer Tendenz anpassen
-    a.acc += dt; a.n++; a.t += dt;
-    if (a.t < 3) return;
-    const avg = a.acc / a.n; a.acc = 0; a.n = 0; a.t = 0;
-    a.bad = avg > 1 / 45 ? (a.bad || 0) + 1 : 0;
-    // auch auf 60-Hz-Bildschirmen (MacBook) wieder hochschalten, wenn stabil ~60 fps
-    a.good = avg < 1 / 57 ? (a.good || 0) + 1 : 0;
-    let s = a.scale;
-    // Ultra bleibt auf Retina-Displays scharf (mind. 1,5-fache Pixeldichte)
-    const min = this.quality === 'ultra' ? 0.75 : 0.625;
-    if (a.bad >= 2) {
-      s = Math.max(min, s - 0.125); a.bad = 0;
+    if (dt > 0.25) return; // Ladehänger, Tabwechsel: nicht werten
+    a.t += dt; a.n++;
+    if (dt > 0.02) a.miss++;
+    if (a.t < 2) return;
+    const missRate = a.miss / a.n, fps = a.n / a.t;
+    a.t = 0; a.n = 0; a.miss = 0;
+    if (this.now < a.cool) return; // nach einer Umschaltung kurz abwarten
+    const steps = [1, 0.875, 0.75, 0.625, 0.5];
+    const minScale = this.quality === 'ultra' ? 0.625 : 0.5;
+    let idx = steps.indexOf(a.scale); if (idx < 0) idx = 0;
+    let next = idx;
+    if (missRate > 0.12 || fps < 50) {
+      // deutlich zu langsam: bei sehr wenigen Bildern gleich zwei Stufen
+      next = Math.min(steps.length - 1, idx + (fps < 35 ? 2 : 1));
+      while (steps[next] < minScale) next--;
+      a.good = 0;
       // Hochschalten ist gerade gescheitert: eine Minute nicht erneut versuchen (kein Pendeln)
-      if (this.now - a.raisedAt < 10) a.blockUp = this.now + 60;
-    } else if (a.good >= 4 && this.now > a.blockUp) { s = Math.min(1, s + 0.125); a.good = 0; if (s !== a.scale) a.raisedAt = this.now; }
-    if (Math.abs(s - a.scale) > 0.01) { a.scale = s; this.renderer.setPixelRatio(this.basePR * s); this.resize(); }
+      if (this.now - a.raisedAt < 8) a.blockUp = this.now + 60;
+    } else if (missRate < 0.015 && fps > 57) {
+      a.good++;
+      if (a.good >= 3 && idx > 0 && this.now > a.blockUp) { next = idx - 1; a.good = 0; a.raisedAt = this.now; }
+    } else a.good = 0;
+    if (next !== idx) {
+      a.scale = steps[next];
+      a.cool = this.now + 1;
+      this.renderer.setPixelRatio(this.basePR * a.scale);
+      this.resize();
+    }
   }
   // Leistungsanzeige (Menüoption): Bildrate, langsamstes Bild, Renderauflösung
   updatePerf(dt) {
@@ -1184,6 +1197,7 @@ export class Game {
       this.viewmodel.setWeapon(v);
       this.viewmodel.update(dt, v, this.now, this.mouseDX, this.mouseDY);
     }
+    this.updateLods(cam.position);
     this.updateShadowCache(lightMoved);
     this.adaptResolution(dt);
     if (this.post && this.post.gpu) {
@@ -1202,6 +1216,18 @@ export class Game {
     }
     this.mouseDX = 0; this.mouseDY = 0;
     if (this.gpu) this.gpuSelfTest();
+  }
+
+  // Detailstufen: nahe Kacheln mit runden Bauteilen, entfernte mit schlichten Quadern
+  updateLods(p) {
+    const L = this.world.lods;
+    if (!L || !L.length) return;
+    for (const l of L) {
+      const d = l.box.distanceToPoint(p);
+      // kleine Schaltschwelle gegen Flackern an der Grenze
+      const near = l.near ? d < l.dist + 2 : d < l.dist;
+      if (near !== l.near) { l.near = near; l.hi.visible = near; if (l.lo) l.lo.visible = !near; }
+    }
   }
 
   // Schatten-Cache: Gebäude werfen immer dieselben Schatten. Die Schattenkarte wird daher nur neu

@@ -1,4 +1,5 @@
 // HUD, Kaufmenü, Punkteliste, Radar.
+import { xhairCfg, drawXhair } from './crosshair.js';
 import { Sound } from './audio.js';
 import { weaponIcon, HEADSHOT_ICON, WALLBANG_ICON } from './icons.js';
 import { CELL, ROUND } from './config.js';
@@ -13,7 +14,7 @@ export class HUD {
     this.el = {};
     for (const id of ['hud', 'hpv', 'armv', 'armicon', 'timer', 'money', 'mdelta', 'wname', 'mag', 'res', 'scoreT', 'scoreCT', 'aliveT', 'aliveCT', 'round',
       'killfeed', 'radio', 'center', 'notice', 'targetname', 'progress', 'progresslabel', 'bombicon', 'buyicon', 'scope', 'blind', 'hurt', 'hitdir', 'spec',
-      'buy', 'board', 'radar', 'radarlabel', 'cross', 'c1', 'c2', 'c3', 'c4']) this.el[id] = $(id);
+      'buy', 'board', 'radar', 'radarlabel', 'cross']) this.el[id] = $(id);
     this.centerUntil = 0; this.noticeUntil = 0; this.moneyDeltaUntil = 0;
     this.buyOpen = false; this.buyCat = -1;
     this.hurtAlpha = 0; this.hitAlpha = 0; this.hitAngle = 0;
@@ -113,14 +114,15 @@ export class HUD {
     this.el.scope.classList.toggle('hidden', !scoped);
     const showCross = !scoped && def.type !== 'sniper' && ve.alive;
     this.el.cross.style.display = showCross || (def.type === 'sniper' && !scoped && ve.alive) ? '' : 'none';
-    // Fadenkreuz bleibt immer gleich klein (einmalig gesetzt)
-    if (!this.crossSet) {
-      this.crossSet = true;
-      const gap = 4, len = 7, th = 2;
-      const s = (el, x, y, w, h2) => { el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.width = w + 'px'; el.style.height = h2 + 'px'; };
-      s(this.el.c1, -th / 2, -gap - len, th, len); s(this.el.c2, -th / 2, gap, th, len);
-      s(this.el.c3, -gap - len, -th / 2, len, th); s(this.el.c4, gap, -th / 2, len, th);
+    // Fadenkreuz nach den Menüeinstellungen; optional mit Spreizung bei Bewegung und Rückstoß
+    if (!this.xcfg) this.xcfg = xhairCfg(g.opts);
+    let extra = 0;
+    if (this.xcfg.dyn && ve.alive) {
+      const sp = Math.hypot(ve.vel.x, ve.vel.z);
+      extra = Math.min(14, sp * 1.1 + Math.abs(ve.punchP) * 110 + (ve.onGround ? 0 : 6));
+      extra = Math.round(extra * 2) / 2;
     }
+    if (extra !== this.xExtra) { this.xExtra = extra; drawXhair(this.el.cross, this.xcfg, extra); }
     // Blendung / Treffer
     const blind = Math.max(0, Math.min(1, (ve.blindUntil - now) / 1.5)) * ve.blindStrength;
     this.sty(this.el.blind, "opacity", blind.toFixed(3));
