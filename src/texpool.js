@@ -7,7 +7,8 @@ import { MAPS } from './map.js';
 const SRC = typeof __TEXWORKER_SRC__ === 'string' ? __TEXWORKER_SRC__ : '';
 let workers = null, failed = !SRC, lastProgress = 0;
 const queue = [], sent = new Set();
-let total = 0, done = 0;
+let total = 0, done = 0, fromStore = 0;
+export const poolStats = () => ({ total, done, fromStore, failed });
 
 function fail(why) {
   if (failed) return;
@@ -24,12 +25,14 @@ function init() {
     const url = URL.createObjectURL(new Blob([SRC], { type: 'text/javascript' }));
     const n = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1));
     workers = [];
+    cleanOldStores();
     for (let i = 0; i < n; i++) {
       const w = new Worker(url);
       w.busy = false;
       w.onmessage = (e) => {
         const d = e.data;
         if (d.bitmaps && d.key) addPrebuilt(d.key, d.bitmaps);
+        if (d.cached) fromStore++;
         if (d.error) console.warn('Textur-Thread:', d.error);
         w.busy = false; done++; lastProgress = performance.now();
         pump();
@@ -40,12 +43,22 @@ function init() {
   } catch (err) { fail(err && err.message); }
 }
 
+// Texturspeicher früherer Spielversionen löschen (Name enthält die Version)
+/* global __TEX_VERSION__ */
+function cleanOldStores() {
+  const cur = 'sandsturm-tex-' + (typeof __TEX_VERSION__ === 'string' ? __TEX_VERSION__ : 'dev');
+  try {
+    if (indexedDB.databases) indexedDB.databases().then((list) => { for (const d of list) if (d.name && d.name.startsWith('sandsturm-tex-') && d.name !== cur) indexedDB.deleteDatabase(d.name); }).catch(() => {});
+  } catch { /* kein IndexedDB */ }
+}
+
 function pump() {
   if (failed) return;
   for (const w of workers) {
     if (w.busy || !queue.length) continue;
     w.busy = true;
-    w.postMessage({ job: queue.shift() });
+    const job = queue.shift();
+    w.postMessage({ job, jobKey: JSON.stringify(job) });
   }
 }
 
@@ -101,3 +114,5 @@ export function rememberJobs(mapId) {
   try { localStorage.setItem('sandsturm-tex-' + mapId, JSON.stringify([...usedJobs])); } catch { /* voll */ }
 }
 export function resetJobLog() { usedJobs.clear(); }
+// Komprimieren/Speichern während des Ladens anhalten, danach nachholen
+export function setStorePaused(v) { if (workers && !failed) for (const w of workers) w.postMessage({ pause: v }); }

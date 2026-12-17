@@ -313,13 +313,13 @@ export const corrugated = rec('corrugated', (hex) => cached('corr' + hex, () => 
 }));
 
 // Wellen-Normalen für Wasserflächen
-export const waterNormal = rec('waterNormal', () => cached('waterN', () => {
+export const waterNormal = () => cached('waterN', () => {
   const S = 512, im = new Img(S);
   im.each((x, y, u, v, i) => { im.set(i, 0.5, 0.5, 0.5, 0.5 + 0.35 * fbm(u, v, 8, 4, 700) + 0.15 * fbm(u, v, 24, 2, 701)); });
   const t = im.textures(1.2);
   t.normalMap.wrapS = t.normalMap.wrapT = THREE.RepeatWrapping;
   return t.normalMap;
-}));
+});
 
 // Asphalt mit Rissen und Flicken
 export const asphalt = rec('asphalt', () => cached('asphalt', () => {

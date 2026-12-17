@@ -6,7 +6,7 @@ import { createGpuRenderer, gpuAvailable } from './gpu.js';
 import { setLang, applyStatic, t, addTexts } from './i18n.js';
 import { Voice } from './voice.js';
 import { RADIO_GROUPS, issueRadio } from './radio.js';
-import { prebuild, waitPrebuilt, rememberJobs, resetJobLog } from './texpool.js';
+import { prebuild, waitPrebuilt, rememberJobs, resetJobLog, setStorePaused } from './texpool.js';
 import { tl } from './texts.js';
 import { ACTIONS, DEFAULT_KEYS, keyName } from './keys.js';
 import { XHAIR_DEFAULT, xhairCfg, drawXhair } from './crosshair.js';
@@ -168,6 +168,7 @@ async function startGame(forceGL = false) {
   }
   // Texturen aus den Hintergrund-Threads abwarten (meist schon im Menü fertig), Rest wie früher erzeugen
   prebuild(opts.map);
+  setStorePaused(true);
   const prog = (f) => { $('loadbar').style.width = Math.round(f * 100) + '%'; $('loadtxt').textContent = t('loadTex', Math.round(f * 100)); };
   await waitPrebuilt((f) => { if (f < 1) { load.classList.remove('hidden'); prog(f * 0.9); } });
   await preload((f) => prog(0.9 + f * 0.1));
@@ -186,7 +187,7 @@ async function startGame(forceGL = false) {
     game = new Game(canvas, opts, gpu);
     $('loadtxt').textContent = t('loadShader');
     if (gpu) await game.prewarmAsync(); else await game.prewarmGL();
-  } finally { load.classList.add('hidden'); starting = false; }
+  } finally { load.classList.add('hidden'); starting = false; setTimeout(() => setStorePaused(false), 5000); }
   window.__game = game;
   game.onRequestLock = requestLock;
   game.onGpuFail = (reason) => {

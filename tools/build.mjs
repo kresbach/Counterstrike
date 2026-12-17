@@ -57,13 +57,17 @@ const wres = await esbuild.build({
   bundle: true, minify: !process.env.NOMIN, format: 'iife', write: false,
   plugins: [workerStub], logLevel: 'warning',
 });
-const workerSrc = wres.outputFiles[0].text;
+let workerSrc = wres.outputFiles[0].text;
+// Version der gespeicherten Texturen = Prüfsumme des Thread-Codes (ändert sich mit jeder Texturänderung)
+const { createHash } = await import('node:crypto');
+const texVersion = createHash('sha1').update(workerSrc).digest('hex').slice(0, 10);
+workerSrc = `var __TEX_VERSION__=${JSON.stringify(texVersion)};\n` + workerSrc;
 
 const opts = {
   entryPoints: [path.join(here, '../src/main.js')],
   bundle: true, minify: !watch && !process.env.NOMIN, format: 'iife',
   outfile: path.join(here, '../dist/game.js'),
-  define: { __TEXWORKER_SRC__: JSON.stringify(workerSrc) },
+  define: { __TEXWORKER_SRC__: JSON.stringify(workerSrc), __TEX_VERSION__: JSON.stringify(texVersion) },
   plugins: [threeAlias, depthSamplerFix, normalMapFix], logLevel: 'info',
 };
 if (watch) await (await esbuild.context(opts)).watch();
