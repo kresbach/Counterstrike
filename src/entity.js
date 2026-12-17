@@ -4,12 +4,18 @@ import {
   U, CELL, GRAVITY, JUMP_VEL, STEP, PLAYER_R, STAND_H, CROUCH_H, EYE_STAND, EYE_CROUCH,
   FRICTION, STOPSPEED, ACCEL, AIRACCEL, AIR_WISH_CAP, WALK_MUL, CROUCH_MUL,
 } from './config.js';
-import { cellH, roofAt, ROOF_H } from './map.js';
+import { cellH, roofAt, ROOF_H, ceilAt, cellAt, ladderTo, W as MAP_W } from './map.js';
 const DECK = ROOF_H + 0.4; // Oberseite von Dächern/Brücken (begehbar)
 import { WEAPONS, newGun, sprayPattern } from './weapons.js';
 import { Sound } from './audio.js';
 
 const DEG = Math.PI / 180;
+// Fallschaden: bis ~4,8 m Fallhöhe nichts, danach 10 Punkte je m/s Aufprall
+const SAFE_FALL_V = Math.sqrt(2 * GRAVITY * 4.8);
+const FALL_DMG = 10;
+const LADDER_SPEED = 200 * U;
+const DUCK_LIFT = STAND_H - CROUCH_H;
+const BHOP_CAP = 1.7; // wie im Klassiker: darüber wird der Schwung beim Absprung gekappt
 let NEXT_ID = 1;
 
 export class Entity {
@@ -32,6 +38,8 @@ export class Entity {
     this.stepAcc = 0; this.deathTime = 0; this.deathDir = 1;
     this.planting = 0; this.defusing = 0; this.throwAt = 0; this.pendingThrow = null;
     this.frozen = false; this.lastHurt = -10; this.hurtFrom = null;
+    this.onLadder = false; this.ladderAcc = 0; this.airDucked = false; this.stamina = 0; this.jumpBuf = -1;
+    this.inWater = false;
     this.model = null;
   }
 
@@ -114,12 +122,57 @@ export class Entity {
     this.updateWeapon(now, dt);
   }
 
+  // Zelle mit Decke (Schacht, Sturz) über den Füßen: Aufstehen dort nicht möglich
+  headroom(x, z, y, h) {
+    const r = PLAYER_R;
+    const x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL);
+    const z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
+    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
+      const c = ceilAt(cx, cz);
+      if (c > 0 && y + h > c) return false;
+    }
+    return true;
+  }
+  // Leiter in Reichweite? Gibt die Wandnormale (zur Leiter hin) und die Oberkante zurück
+  ladderNear() {
+    const cx = Math.floor(this.pos.x / CELL), cz = Math.floor(this.pos.z / CELL);
+    const cand = [[cx, cz], [cx + 1, cz], [cx - 1, cz], [cx, cz + 1], [cx, cz - 1]];
+    for (const [lx, lz] of cand) {
+      if (cellAt(lx, lz) !== 'L') continue;
+      const ti = ladderTo[lz * MAP_W + lx];
+      if (ti < 0) continue;
+      const tx = ti % MAP_W, tz = (ti / MAP_W) | 0;
+      const nx = tx - lx, nz = tz - lz;
+      // Leiterfläche liegt auf der Grenze zwischen Leiter- und Zielzelle
+      const fx = nx ? (nx > 0 ? tx * CELL : (tx + 1) * CELL) : null;
+      const fz = nz ? (nz > 0 ? tz * CELL : (tz + 1) * CELL) : null;
+      const dist = fx !== null ? Math.abs(fx - this.pos.x) : Math.abs(fz - this.pos.z);
+      const lat = fx !== null ? this.pos.z - (lz + 0.5) * CELL : this.pos.x - (lx + 0.5) * CELL;
+      if (dist > PLAYER_R + 1.0 || Math.abs(lat) > 0.95) continue;
+      return { nx, nz, top: cellH(tx, tz), dist };
+    }
+    return null;
+  }
+
   updateMovement(dt) {
     const inp = this.input;
     const busy = this.frozen || this.planting > 0 || this.defusing > 0;
-    // Ducken
-    const wantC = inp.crouch ? 1 : 0;
-    this.crouchAmt += Math.sign(wantC - this.crouchAmt) * Math.min(Math.abs(wantC - this.crouchAmt), dt / 0.18);
+    const was = this.crouchAmt;
+    // Ducken; in der Luft sofort (Beine werden angezogen: Duck-Jump)
+    let wantC = inp.crouch ? 1 : 0;
+    if (!wantC && this.crouchAmt > 0 && !this.headroom(this.pos.x, this.pos.z, this.pos.y + (this.airDucked && !this.onGround ? -DUCK_LIFT * this.crouchAmt : 0), STAND_H)) wantC = this.crouchAmt;
+    if (!this.onGround && !this.onLadder) {
+      if (wantC === 1 && this.crouchAmt < 1) {
+        this.pos.y += DUCK_LIFT * (1 - this.crouchAmt); this.crouchAmt = 1; this.airDucked = true;
+      } else if (wantC === 0 && this.crouchAmt > 0) {
+        const ny = this.pos.y - (this.airDucked ? DUCK_LIFT * this.crouchAmt : 0);
+        if (this.headroom(this.pos.x, this.pos.z, Math.max(ny, 0), STAND_H) && !this.blocked(this.pos.x, this.pos.z, Math.max(ny, 0))) { this.pos.y = Math.max(ny, 0); this.crouchAmt = 0; this.airDucked = false; }
+      }
+    } else {
+      this.crouchAmt += Math.sign(wantC - this.crouchAmt) * Math.min(Math.abs(wantC - this.crouchAmt), dt / 0.18);
+      if (this.onGround) this.airDucked = false;
+    }
+    void was;
     // Wunschrichtung
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
@@ -132,24 +185,90 @@ export class Entity {
       wx /= wl; wz /= wl;
       if (this.crouchAmt > 0.5) wishspeed *= CROUCH_MUL;
       else if (inp.walk) wishspeed *= WALK_MUL;
+      if (this.inWater) wishspeed *= 0.8;
     }
-    if (this.onGround) {
-      // Reibung
-      const sp = Math.hypot(this.vel.x, this.vel.z);
-      if (sp > 0.0001) {
-        const control = Math.max(sp, STOPSPEED);
-        const ns = Math.max(0, sp - control * FRICTION * dt) / sp;
-        this.vel.x *= ns; this.vel.z *= ns;
+    // Sprung vormerken (kurz vor der Landung gedrückt zählt bei der Landung)
+    const jumpEdge = (inp.jump && !this.jumpLatch) || inp.jumpPulse;
+    if (jumpEdge) this.jumpBuf = this.game.now;
+    inp.jumpPulse = false;
+    if (inp.jump) this.jumpLatch = true; else this.jumpLatch = false;
+    if (this.stamina > 0) this.stamina = Math.max(0, this.stamina - dt);
+
+    // ---------- Leiter ----------
+    const lad = this.alive && !busy ? this.ladderNear() : null;
+    let climbing = false;
+    if (lad && this.pos.y < lad.top - 0.02) {
+      const into = wl > 0.001 ? wx * lad.nx + wz * lad.nz : 0;
+      const faceInto = fx * lad.nx + fz * lad.nz;
+      if (this.onLadder) climbing = !(this.onGround && into < -0.3) && lad.dist < PLAYER_R + 0.6;
+      else if (this.pos.y < lad.top - 0.1) {
+        // gegen die Leiter laufen oder (rückwärts von oben kommend) mit Blick zur Leiter fallen
+        climbing = (into > 0.35 && lad.dist < PLAYER_R + 0.3 && (!this.onGround || lad.dist < PLAYER_R + 0.12)) ||
+          (!this.isBot && !this.onGround && this.vel.y < 0 && this.pos.y > 0.4 && (faceInto > 0.3 || this.pitch < -0.3));
+        // Bots steigen von hohen Türmen die Leiter hinab statt zu springen
+        if (!climbing && this.isBot && !this.onGround && this.vel.y < 0 && this.pos.y > 0.6 && lad.top > 5) { climbing = true; this.ladderDown = true; }
       }
-      this.accelerate(wx, wz, wishspeed, ACCEL, dt);
-      if (inp.jump && !this.jumpLatch && !busy && this.crouchAmt < 0.9) {
-        this.vel.y = JUMP_VEL; this.onGround = false; this.jumpLatch = true;
-        // Sprung-Strafe: Tempo etwas drosseln (kein Dauerhüpfen)
-        const sp2 = Math.hypot(this.vel.x, this.vel.z), cap = this.speedMax() * 1.1;
-        if (sp2 > cap) { this.vel.x *= cap / sp2; this.vel.z *= cap / sp2; }
+    }
+    if (climbing) {
+      if (!this.onLadder) { this.onLadder = true; this.vel.set(0, 0, 0); }
+      if (jumpEdge && this.game.now - this.jumpBuf < 0.01) {
+        // Absprung von der Leiter
+        this.onLadder = false; this.onGround = false; this.jumpBuf = -1;
+        this.vel.set(-lad.nx * 3.2, 2.2, -lad.nz * 3.2);
+      } else {
+        // vorwärts = hoch (nach unten schauend: runter), rückwärts umgekehrt; Bots klettern immer hoch
+        const dirV = this.isBot ? (this.ladderDown ? -1 : wl > 0.001 ? 1 : 0) : inp.f * (this.pitch < -0.45 ? -1 : 1);
+        this.vel.y = dirV * LADDER_SPEED * (this.crouchAmt > 0.5 ? 0.6 : 1);
+        // seitlich entlang der Leiter, leicht an die Wand ziehen
+        const tx = -lad.nz, tz = lad.nx;
+        const side = (wx * tx + wz * tz) * (wl > 0.001 ? 1 : 0);
+        const pull = Math.min(3, (lad.dist - PLAYER_R - 0.05) * 6);
+        this.vel.x = tx * side * 1.2 + lad.nx * pull;
+        this.vel.z = tz * side * 1.2 + lad.nz * pull;
+        if (this.pos.y > lad.top - STEP - 0.05 && dirV > 0) { this.vel.x += lad.nx * 2.5; this.vel.z += lad.nz * 2.5; }
+        this.ladderAcc += Math.abs(this.vel.y) * dt;
+        if (this.ladderAcc > 0.6) {
+          this.ladderAcc = 0;
+          if (!this.isBot) Sound.ladder(null); else if (this.game.isNear(this.pos, 25)) Sound.ladder(this.pos);
+          this.game.emitNoise(this, 14);
+        }
       }
-    } else {
-      if (wishspeed > 0) {
+    } else if (this.onLadder) {
+      this.onLadder = false;
+    }
+    if (!this.onLadder) this.ladderDown = false;
+
+    if (!this.onLadder) {
+      if (this.onGround) {
+        // Springen vor der Reibung: wer genau bei der Landung springt, behält den Schwung (Bunny-Hopping)
+        if (this.game.now - this.jumpBuf < 0.07 && !busy && this.headroom(this.pos.x, this.pos.z, this.pos.y + 0.3, this.height())) {
+          this.jumpBuf = -1;
+          let vy = JUMP_VEL;
+          // Ausdauer wie im Klassiker: schnelle Folgesprünge sind niedriger
+          if (this.stamina > 0) vy *= (100 - this.stamina * 1000 * 0.001 * 19) * 0.01;
+          if (this.crouchAmt > 0.5) vy *= 0.85;
+          this.vel.y = vy; this.onGround = false;
+          this.stamina = 1.315;
+          const sp2 = Math.hypot(this.vel.x, this.vel.z), cap = this.speedMax() * BHOP_CAP;
+          if (sp2 > cap) { const k = (cap / sp2) * 0.65; this.vel.x *= k; this.vel.z *= k; }
+          if (this.inWater) this.game.splash(this, 0.8);
+        } else {
+          // Reibung
+          const sp = Math.hypot(this.vel.x, this.vel.z);
+          if (sp > 0.0001) {
+            const control = Math.max(sp, STOPSPEED);
+            const ns = Math.max(0, sp - control * FRICTION * dt) / sp;
+            this.vel.x *= ns; this.vel.z *= ns;
+          }
+          // nach einer Landung kurz ausgebremst (verhindert Dauerhüpfen ohne Timing)
+          if (this.stamina > 0) {
+            const k = Math.pow(Math.max(0, (100 - this.stamina * 19) * 0.01), dt * 100);
+            this.vel.x *= k; this.vel.z *= k;
+          }
+          this.accelerate(wx, wz, wishspeed, ACCEL, dt);
+        }
+      }
+      if (!this.onGround && wishspeed > 0) {
         const cur = this.vel.x * wx + this.vel.z * wz;
         const add = Math.min(wishspeed, AIR_WISH_CAP) - cur;
         if (add > 0) {
@@ -158,7 +277,6 @@ export class Entity {
         }
       }
     }
-    if (!inp.jump) this.jumpLatch = false;
     // Kollision in Teilschritten
     const steps = Math.max(1, Math.ceil((Math.hypot(this.vel.x, this.vel.z) * dt) / 0.15));
     const sdt = dt / steps;
@@ -167,6 +285,11 @@ export class Entity {
       this.moveAxis(0, this.vel.z * sdt);
     }
     this.moveVertical(dt);
+    // Wasser
+    const wch = cellAt(Math.floor(this.pos.x / CELL), Math.floor(this.pos.z / CELL));
+    const wet = wch === 'a' && this.pos.y < 0.3;
+    if (wet && !this.inWater && this.vel.y < -2) this.game.splash(this, 1);
+    this.inWater = wet;
     // Schritte
     const hs = Math.hypot(this.vel.x, this.vel.z);
     if (this.onGround && hs > 150 * U && !inp.walk && this.crouchAmt < 0.5) {
@@ -174,7 +297,7 @@ export class Entity {
       if (this.stepAcc > 1.9) {
         this.stepAcc = 0;
         this.game.footstep(this);
-        this.game.emitNoise(this, 12);
+        this.game.emitNoise(this, this.inWater ? 15 : 12);
       }
     }
   }
@@ -188,12 +311,14 @@ export class Entity {
   }
   blocked(x, z, y) {
     const r = PLAYER_R;
-    const tol = this.onGround ? STEP : 0.05;
+    const tol = this.onGround || this.onLadder ? STEP : 0.05;
     const x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL);
     const z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
     const top = y + this.height();
     for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
       if (cellH(cx, cz) > y + tol) return true;
+      const c = ceilAt(cx, cz);
+      if (c > 0 && top > c) return true;
       // Brückenplatte: von der Seite nicht durchlaufbar, darunter und darauf frei
       if (roofAt(cx, cz) && y + tol < DECK && top > ROOF_H) return true;
     }
@@ -230,6 +355,15 @@ export class Entity {
   }
   moveVertical(dt) {
     const g = this.groundH(this.pos.x, this.pos.z, this.pos.y);
+    if (this.onLadder) {
+      this.pos.y += this.vel.y * dt;
+      if (this.pos.y <= g && this.vel.y <= 0) { this.pos.y = g; this.onGround = true; this.vel.y = 0; }
+      else this.onGround = false;
+      // oben angekommen: auf die Plattform treten
+      const g2 = this.groundH(this.pos.x, this.pos.z, this.pos.y);
+      if (g2 > 0.5 && g2 > this.pos.y - 0.02 && g2 <= this.pos.y + STEP + 0.01) { this.pos.y = g2; this.onGround = true; this.onLadder = false; this.vel.y = 0; }
+      return;
+    }
     if (this.onGround) {
       if (g > this.pos.y) this.pos.y = g; // Stufe hoch
       else if (g < this.pos.y - 0.02) { this.onGround = false; this.vel.y = 0; }
@@ -240,8 +374,14 @@ export class Entity {
       this.pos.y += this.vel.y * dt;
       const g2 = this.groundH(this.pos.x, this.pos.z, Math.max(this.pos.y, g - STEP));
       if (this.pos.y <= g2 && this.vel.y <= 0) {
-        if (this.vel.y < -4) { if (!this.isBot) Sound.land(null); else if (this.game.isNear(this.pos, 15)) Sound.land(this.pos); }
+        const fall = -this.vel.y;
+        if (this.vel.y < -4) {
+          const wet = cellAt(Math.floor(this.pos.x / CELL), Math.floor(this.pos.z / CELL)) === 'a' && g2 < 0.3;
+          if (wet) this.game.splash(this, Math.min(1.5, fall / 8));
+          else if (!this.isBot) Sound.land(null, fall > SAFE_FALL_V); else if (this.game.isNear(this.pos, 15)) Sound.land(this.pos, fall > SAFE_FALL_V);
+        }
         this.pos.y = g2; this.vel.y = 0; this.onGround = true;
+        if (fall > SAFE_FALL_V && this.alive) this.game.fallDamage(this, (fall - SAFE_FALL_V) * FALL_DMG);
       }
     }
   }

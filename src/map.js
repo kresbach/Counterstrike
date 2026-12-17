@@ -12,16 +12,42 @@ export const ROOF_H = 3.4;
 // r = Wasser mit Ufermauer (nicht begeh- oder überspringbar)
 export const HEIGHTS = { '#': 6, D: 6, c: 0.9, C: 2.3, p: 0.5, '.': 0, g: 0, w: 2.6, b: 1.15, S: 1.0, r: 1.3,
   // begehbare Ebenen (Treppen, Galerien): Stufen höchstens 0,55 m, herunterspringen geht immer
-  q: 1.0, k: 1.5, K: 2.0, u: 2.5, U: 3.0, Y: 3.35 };
+  q: 1.0, k: 1.5, K: 2.0, u: 2.5, U: 3.0, Y: 3.35,
+  // obere Ebenen, nur über Leitern erreichbar (Herunterspringen kostet ab ~4,8 m Leben)
+  V: 4.6, X: 5.6,
+  // L = Leiter (am Fuß), a = flaches Wasser, O = Tür (geschlossen), x = zerbrechliche Kiste,
+  // G = Fenster mit Glas (Brüstung 1 m, Sturz ab 2,7 m), H = zerbrochenes Fenster,
+  // E = Lüftungsgitter, e = Lüftungsschacht (nur geduckt), m = Kistenstapel (nur per Duck-Jump)
+  L: 0, a: 0, O: 2.7, x: 0.9, G: 2.7, H: 1.0, E: 1.25, e: 0, m: 1.6 };
 // Zeichen für begehbare erhöhte Flächen
-export const PLATFORM = new Set(['p', 'q', 'k', 'K', 'u', 'U', 'Y']);
-const WALK = new Set(['.', ...PLATFORM]);
+export const PLATFORM = new Set(['p', 'q', 'k', 'K', 'u', 'U', 'Y', 'V', 'X']);
+const WALK = new Set(['.', ...PLATFORM, 'L', 'a', 'O']);
+// Decken (alles darüber ist massiv): Türsturz, Fenstersturz, Lüftungsschacht
+const CEIL = { O: 2.8, G: 2.7, H: 2.7, E: 1.25, e: 1.25 };
+export const ceilHeight = new Float32Array(W * H);
+// Leiter-Zelle -> Index der oberen Zelle, an deren Seite die Leiter lehnt
+export const ladderTo = new Int32Array(W * H).fill(-1);
+const baseGrid = new Array(W * H);
 const MAX_UP = 0.56, MAX_DROP = 3.45;
+// Höhe für die Wegplanung: Türen gelten als offen
+const navH = (cx, cz) => (cellAt(cx, cz) === 'O' ? 0 : cellH(cx, cz));
 // Darf man von Zelle a nach Zelle b gehen (Stufe hoch / herunterspringen)?
 export function stepOK(ax, az, bx, bz) {
-  const d = cellH(bx, bz) - cellH(ax, az);
+  if (ladderTo[az * W + ax] === bz * W + bx || ladderTo[bz * W + bx] === az * W + ax) return true;
+  const d = navH(bx, bz) - navH(ax, az);
   return d <= MAX_UP && d >= -MAX_DROP;
 }
+export function ceilAt(cx, cz) { return cx < 0 || cz < 0 || cx >= W || cz >= H ? 0 : ceilHeight[cz * W + cx]; }
+// Zelle zur Laufzeit ändern (Tür auf/zu, Glas/Kiste/Gitter zerstört)
+export function setCell(cx, cz, ch, h = HEIGHTS[ch]) {
+  const i = cz * W + cx;
+  grid[i] = ch; cellHeight[i] = h; ceilHeight[i] = CEIL[ch] || 0;
+}
+// Rundenbeginn: alle veränderlichen Zellen zurücksetzen
+export function resetCells() {
+  for (let i = 0; i < W * H; i++) if (grid[i] !== baseGrid[i]) setCell(i % W, (i / W) | 0, baseGrid[i]);
+}
+export function baseCell(cx, cz) { return baseGrid[cz * W + cx]; }
 
 export const MAP = {};      // Beschreibung der aktiven Karte (Deko, Namen, Thema)
 export const SITES = {};
@@ -768,6 +794,7 @@ export function loadMap(id) {
   const def = MAPS[id] || OASE;
   grid.fill('#'); roof.fill(0);
   def.build();
+  if (def.extra) def.extra();
   for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
     const ch = grid[z * W + x];
     let hgt = HEIGHTS[ch];
@@ -775,6 +802,18 @@ export function loadMap(id) {
     if (ch === '#') hgt = 6 + [0, 1.5, 3, 1.5, 4.5, 0][Math.floor(hsh(Math.floor((x + 1) / 4), Math.floor((z + 2) / 5)) * 6)];
     if (ch === 'D') hgt = 6;
     cellHeight[z * W + x] = hgt;
+    ceilHeight[z * W + x] = CEIL[ch] || 0;
+    baseGrid[z * W + x] = ch;
+  }
+  ladderTo.fill(-1);
+  for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
+    if (grid[z * W + x] !== 'L') continue;
+    let best = -1, bh = 0;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, nz = z + dz;
+      if (PLATFORM.has(cellAt(nx, nz)) && cellH(nx, nz) > bh) { bh = cellH(nx, nz); best = nz * W + nx; }
+    }
+    ladderTo[z * W + x] = best;
   }
   replace(MAP, def);
   replace(SITES, { A: zone(...def.sites.A), B: zone(...def.sites.B) });
@@ -818,10 +857,11 @@ function freeCells(x0, z0, x1, z1) {
   return out;
 }
 
-loadMap('oase');
 
 // ---------------- Raycast durch das Raster (3D-DDA) ----------------
-export function isPenetrable(ch) { return ch === 'c' || ch === 'C' || ch === 'D'; }
+export function isPenetrable(ch) { return ch === 'c' || ch === 'C' || ch === 'D' || ch === 'O' || ch === 'x' || ch === 'G' || ch === 'E' || ch === 'm'; }
+// Sichtprüfung: intaktes Glas ist durchsichtig
+let seeGlass = false;
 
 export function raycastWorld(ox, oy, oz, dx, dy, dz, maxDist) {
   let cx = Math.floor(ox / CELL), cz = Math.floor(oz / CELL);
@@ -836,7 +876,17 @@ export function raycastWorld(ox, oy, oz, dx, dy, dz, maxDist) {
     const tExit = Math.min(tMaxX, tMaxZ, maxDist);
     const h = cellH(cx, cz);
     const y0 = oy + dy * t, y1 = oy + dy * tExit;
-    if (h > 0) {
+    const ci = cz * W + cx;
+    const ceil = cx >= 0 && cz >= 0 && cx < W && cz < H ? ceilHeight[ci] : 0;
+    if (ceil > 0) {
+      // massiv oberhalb der Decke (Sturz über Tür/Fenster, Schachtdecke)
+      if (y0 > ceil) {
+        const n = axis === 0 ? [-stepX, 0, 0] : axis === 1 ? [0, 0, -stepZ] : [0, -1, 0];
+        return hitResult(ox, oy, oz, dx, dy, dz, t, n, cx, cz, false, 'wall');
+      }
+      if (dy > 0 && y1 > ceil) return hitResult(ox, oy, oz, dx, dy, dz, (ceil - oy) / dy, [0, -1, 0], cx, cz, false, 'wall');
+    }
+    if (h > 0 && !(seeGlass && grid[ci] === 'G' && Math.min(y0, y1) > 1.0)) {
       if (y0 < h) {
         const n = axis === 0 ? [-stepX, 0, 0] : axis === 1 ? [0, 0, -stepZ] : [0, 1, 0];
         return hitResult(ox, oy, oz, dx, dy, dz, t, n, cx, cz);
@@ -862,7 +912,7 @@ export function raycastWorld(ox, oy, oz, dx, dy, dz, maxDist) {
   return null;
 }
 function hitResult(ox, oy, oz, dx, dy, dz, t, n, cx, cz, floor = false, kind = null) {
-  const ch = kind === 'roof' ? 'r' : floor ? '.' : cellAt(cx, cz);
+  const ch = kind === 'roof' ? 'r' : kind === 'wall' ? '#' : floor ? '.' : cellAt(cx, cz);
   const outside = cx <= 0 || cz <= 0 || cx >= W - 1 || cz >= H - 1;
   return {
     dist: t, x: ox + dx * t, y: oy + dy * t, z: oz + dz * t, nx: n[0], ny: n[1], nz: n[2],
@@ -874,13 +924,18 @@ export function lineOfSight(a, b) {
   const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
   const d = Math.hypot(dx, dy, dz);
   if (d < 1e-4) return true;
-  return !raycastWorld(a.x, a.y, a.z, dx / d, dy / d, dz / d, d);
+  seeGlass = true;
+  const hit = raycastWorld(a.x, a.y, a.z, dx / d, dy / d, dz / d, d);
+  seeGlass = false;
+  return !hit;
 }
 
 export function pointInSolid(x, y, z) {
   if (y < 0) return true;
   const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
   if (roofAt(cx, cz) && y >= ROOF_H && y <= ROOF_H + 0.4) return true;
+  const c = ceilAt(cx, cz);
+  if (c > 0 && y > c) return true;
   return cellH(cx, cz) > y;
 }
 
@@ -929,7 +984,7 @@ export function findPath(sx, sz, gx, gz) {
       const nx = x + ddx, nz = z + ddz;
       if (!walkable(nx, nz) || !stepOK(x, z, nx, nz)) continue;
       if (ddx && ddz && (!walkable(x + ddx, z) || !walkable(x, z + ddz) || !stepOK(x, z, x + ddx, z) || !stepOK(x, z, x, z + ddz)
-        || Math.abs(cellH(x + ddx, z) - cellH(x, z + ddz)) > MAX_UP)) continue;
+        || Math.abs(navH(x + ddx, z) - navH(x, z + ddz)) > MAX_UP)) continue;
       // Wände meiden: Zellen neben Hindernissen etwas teurer
       const ni = nz * W + nx;
       const ng = g[i] + c + wallPenalty(nx, nz);
@@ -969,10 +1024,10 @@ export function walkLineClear(a, b, r = PLAYER_R + 0.05) {
     // Höhenwechsel nur über zulässige Stufen
     if ((ccx !== pcx || ccz !== pcz) && !stepOK(pcx, pcz, ccx, ccz)) return false;
     pcx = ccx; pcz = ccz;
-    const hc = cellH(ccx, ccz);
+    const hc = navH(ccx, ccz);
     for (const o of [-r, 0, r]) {
       const ox = Math.floor((x + nx * o) / CELL), oz = Math.floor((z + nz * o) / CELL);
-      if (!walkable(ox, oz) || cellH(ox, oz) - hc > MAX_UP) return false;
+      if (!walkable(ox, oz) || navH(ox, oz) - hc > MAX_UP) return false;
     }
   }
   return true;
@@ -990,3 +1045,60 @@ function smoothPath(start, pts) {
   }
   return out;
 }
+
+// ======================= Zusätze: Leitern, obere Ebenen, Türen, Fenster, Schächte, Wasser =======================
+// V = Dachterrasse (4,6 m), X = Turm (5,6 m), L = Leiter, O = Tür, G = Fenster, E/e = Lüftungsgitter/-schacht,
+// a = flaches Wasser, x = zerbrechliche Kiste, m = Kistenstapel (Duck-Jump)
+OASE.extra = () => {
+  rect(32, 14, 4, 3, 'V'); set(36, 15, 'L');          // Dachterrasse über CT-Mitte, Leiter von A
+  rect(30, 25, 4, 3, 'a');                             // Wasserbecken der Oase am Mittelplatz
+  set(31, 19, 'O');                                    // Tür CT-Mitte
+  setMany([[44, 11], [13, 10], [25, 29]], 'x'); setMany([[52, 17], [53, 17]], 'm');
+};
+OASE.ctHolds.A.push([[34, 15], [45, 12]]);
+ALTSTADT.extra = () => {
+  rect(36, 12, 4, 4, 'V'); set(40, 13, 'L');          // Dachterrasse am Platz A
+  set(28, 18, 'O'); set(31, 18, 'O');                  // Türen zur Mittelgasse
+  rect(28, 32, 3, 3, 'a');                             // Brunnenbecken
+  setMany([[44, 12], [9, 9]], 'x'); setMany([[15, 14], [16, 14]], 'm');
+};
+ALTSTADT.ctHolds.A.push([[38, 13], [47, 14]]);
+BORGO.extra = () => {
+  set(34, 55, 'G'); set(34, 56, 'O'); set(34, 57, 'G'); // Tor mit Fenstern
+  set(51, 36, 'O');
+  rect(26, 30, 2, 2, 'a');                             // Brunnen
+  setMany([[14, 12], [45, 50]], 'x'); setMany([[25, 27], [26, 27]], 'm');
+};
+TEMPEL.extra = () => {
+  rect(24, 30, 10, 3, 'a');                            // Furt durch den Fluss
+  setMany([[25, 28], [44, 9]], 'x'); setMany([[15, 14], [16, 14]], 'm');
+};
+WERFT.extra = () => {
+  rect(46, 14, 4, 5, 'V'); set(45, 16, 'L');          // Laufsteg auf der Hallenmauer
+  set(22, 15, 'G'); set(22, 18, 'G'); set(22, 16, 'O'); set(22, 17, 'O'); // Werkstatt: Fenster und Doppeltür
+  set(46, 33, 'E'); set(47, 33, 'e'); set(48, 33, 'e'); set(49, 33, 'E'); // Lüftungsschacht durch die Mauer
+  setMany([[44, 20], [9, 8]], 'x'); set(30, 16, 'm');
+};
+WERFT.ctHolds.A.push([[47, 16], [51, 28]]);
+ZITADELLE.extra = () => {
+  rect(38, 12, 4, 3, 'V'); set(42, 13, 'L');          // Wehrgang über Platz A
+  set(50, 44, 'O'); set(51, 44, 'O');                  // Doppeltür
+  set(16, 11, 'x'); setMany([[44, 16], [45, 16]], 'm');
+};
+ZITADELLE.ctHolds.A.push([[40, 13], [50, 13]]);
+BERGDORF.extra = () => {
+  rect(6, 12, 2, 2, 'X'); set(8, 12, 'L');            // Wachturm auf Platz B
+  set(29, 19, 'O'); set(30, 19, 'O'); set(50, 40, 'O'); set(51, 40, 'O'); // Scheunentore
+  rect(23, 30, 4, 2, 'a');                             // Bach
+  set(42, 29, 'x'); setMany([[15, 14], [16, 14]], 'm');
+};
+BERGDORF.ctHolds.B.push([[7, 12], [10, 22]]);
+BAHNHOF.extra = () => {
+  rect(46, 29, 2, 2, 'X'); set(45, 30, 'L');          // Stellwerksturm im Güterbahnhof
+  set(8, 40, 'O'); set(9, 40, 'O'); set(51, 40, 'O'); set(52, 40, 'O'); // Bahnsteigtüren
+  set(48, 33, 'E'); set(49, 33, 'E');                  // Lüftungsgitter durch die Mauer
+  setMany([[33, 4], [47, 13], [21, 32]], 'x'); set(44, 29, 'm');
+};
+BAHNHOF.ctHolds.A.push([[46, 30], [30, 30]]);
+
+loadMap('oase');

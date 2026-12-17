@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CELL } from './config.js';
-import { W, H, cellAt, cellH, SITES, roofAt, ROOF_H, MAP, PLATFORM } from './map.js';
+import { W, H, cellAt, cellH, SITES, roofAt, ROOF_H, MAP, PLATFORM, ceilAt, ladderTo } from './map.js';
 import * as TX from './textures.js';
 import { weather } from './realism.js';
 
@@ -186,6 +186,7 @@ export function buildWorld(scene, quality) {
     bush: new THREE.MeshStandardMaterial({ color: 0x4a562c, roughness: 0.85 }),
     pot: new THREE.MeshStandardMaterial({ color: 0x8a5a42, roughness: 0.95 }),
     water: new THREE.MeshStandardMaterial({ color: 0x24443e, roughness: 0.05, metalness: 0.2 }),
+    shallow: new THREE.MeshPhysicalMaterial({ color: TH.water ? new THREE.Color(TH.water).lerp(new THREE.Color(0x8aa8a0), 0.35) : 0x4a6a60, transparent: true, opacity: 0.62, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, normalMap: TX.waterNormal(), normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.5, depthWrite: false }),
     river: new THREE.MeshPhysicalMaterial({ color: TH.water || 0x24443e, roughness: 0.04, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, normalMap: TX.waterNormal(), normalScale: new THREE.Vector2(0.25, 0.25), clearcoatNormalMap: TX.waterNormal(), clearcoatNormalScale: new THREE.Vector2(0.15, 0.15), envMapIntensity: 1.6 }),
     awnR: std(TX.awning('#b8382c', '#e9dfca'), { side: THREE.DoubleSide, roughness: 0.95 }),
     awnB: std(TX.awning('#2c5e8a', '#e9dfca'), { side: THREE.DoubleSide, roughness: 0.95 }),
@@ -258,6 +259,84 @@ export function buildWorld(scene, quality) {
   for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
     const ch = cellAt(cx, cz);
     const x0 = cx * CELL, z0 = cz * CELL;
+    if (ch === 'L') {
+      // Leiter an der Seite der oberen Ebene
+      const ti = ladderTo[cz * W + cx];
+      if (ti >= 0) {
+        const tx = ti % W, tz = (ti / W) | 0, nx = tx - cx, nz = tz - cz;
+        const top = cellH(tx, tz);
+        const fx = nx ? (nx > 0 ? tx * CELL : (tx + 1) * CELL) - nx * 0.09 : x0 + 1;
+        const fz = nz ? (nz > 0 ? tz * CELL : (tz + 1) * CELL) - nz * 0.09 : z0 + 1;
+        const tX = -nz, tZ = nx, len = top + 1.05;
+        for (const side of [-0.27, 0.27]) {
+          deco.add('iron', new THREE.BoxGeometry(0.05, len, 0.07).rotateY(nx ? 0 : Math.PI / 2), mtx(fx + tX * side, len / 2, fz + tZ * side));
+          // Bügel oben zum Festhalten
+          deco.add('iron', new THREE.BoxGeometry(0.05, 0.05, 0.5).rotateY(nx ? 0 : Math.PI / 2), mtx(fx + tX * side + nx * 0.2, len - 0.02, fz + tZ * side + nz * 0.2));
+        }
+        for (let y = 0.3; y < top + 0.6; y += 0.3) deco.add('iron', new THREE.CylinderGeometry(0.018, 0.018, 0.54, 6).rotateZ(Math.PI / 2).rotateY(nx ? Math.PI / 2 : 0), mtx(fx, y, fz));
+        for (let y = 1.2; y < top; y += 1.6) for (const side of [-0.27, 0.27]) deco.add('iron', new THREE.BoxGeometry(0.04, 0.04, 0.1).rotateY(nx ? 0 : Math.PI / 2), mtx(fx + tX * side + nx * 0.06, y, fz + tZ * side + nz * 0.06));
+      }
+      continue;
+    }
+    if (ch === 'a') {
+      // flaches Wasser mit niedriger Steinkante zum trockenen Boden
+      G('shallow').quad([[x0, 0.24, z0 + CELL], [x0 + CELL, 0.24, z0 + CELL], [x0 + CELL, 0.24, z0], [x0, 0.24, z0]], [0, 1, 0],
+        [[x0 / 4, (z0 + CELL) / 4], [(x0 + CELL) / 4, (z0 + CELL) / 4], [(x0 + CELL) / 4, z0 / 4], [x0 / 4, z0 / 4]], [1, 1, 1, 1]);
+      for (let d = 0; d < 4; d++) {
+        const f = faceFrame(cx, cz, d);
+        const nch = cellAt(...f.nb);
+        if (nch === 'a' || isWallCh(nch) || ceilAt(...f.nb) > 0) continue;
+        const fi = { o: [f.o[0] + f.t[0] * CELL - f.n[0] * 0.16, f.o[1] + f.t[1] * CELL - f.n[1] * 0.16], t: [-f.t[0], -f.t[1]], n: [-f.n[0], -f.n[1]] };
+        sideQuad('stoneV', fi, 0, CELL, 0, 0.3, 0, 0.45, 0.75, 'stone');
+        sideQuad('stoneV', f, 0, CELL, 0, 0.3, 0, 0.6, 0.9, 'stone');
+        ledge('stoneV', f, 0.3, -0.16, 0, true, 0.95);
+      }
+      continue;
+    }
+    const ceil = ceilAt(cx, cz);
+    if (ceil > 0) {
+      // Öffnung in einer Wand (Tür, Fenster, Lüftungsschacht): massiver Sturz darüber, beim Fenster Brüstung darunter
+      let topH = 6;
+      const wallNb = [];
+      for (let d = 0; d < 4; d++) { const f = faceFrame(cx, cz, d); if (isWallCh(cellAt(...f.nb))) wallNb.push(H0(...f.nb)); }
+      if (wallNb.length) topH = Math.max(ceil + 0.8, Math.min(...wallNb));
+      const pk2 = plasterKey(cx, cz);
+      const sill = ch === 'G' || ch === 'H' ? 1.0 : 0;
+      for (let d = 0; d < 4; d++) {
+        const f = faceFrame(cx, cz, d);
+        const nch = cellAt(...f.nb);
+        if (isWallCh(nch)) continue;
+        const nc = ceilAt(...f.nb);
+        if (nc > 0 && Math.abs(nc - ceil) < 0.01) continue;
+        const roofed = roofAt(...f.nb), dim = roofed ? 0.6 : 1;
+        sideQuad(pk2, f, 0, CELL, ceil, topH - 0.35, 0, 0.8 * dim, dim, 'w');
+        sideQuad('stoneV', f, 0, CELL, topH - 0.35, topH, 0.12, 0.9, 1, 'stone');
+        ledge('stoneV', f, topH - 0.35, 0, 0.12, false, 0.55);
+        ledge('stoneV', f, topH, 0, 0.12, true, 0.95);
+        // Sturzbalken
+        sideQuad('stoneV', f, 0, CELL, ceil, ceil + 0.22, 0.03, 0.55 * dim, 0.8 * dim, 'stone');
+        if (sill) { sideQuad('stoneV', f, 0, CELL, 0, sill, 0.02, 0.5 * dim, 0.8 * dim, 'stone'); ledge('stoneV', f, sill, 0, 0.06, true, 0.9); }
+        if (nc > 0 && nc < ceil) sideQuad(pk2, f, 0, CELL, nc, ceil, 0, 0.7, 0.8, 'w');
+      }
+      // Unterseite des Sturzes, Oberseite der Brüstung, Abschluss oben
+      const ceilQ = (y, up, key, col) => {
+        const v = [[x0, y, z0 + CELL], [x0 + CELL, y, z0 + CELL], [x0 + CELL, y, z0], [x0, y, z0]];
+        if (!up) v.reverse();
+        G(key).quad(v, [0, up ? 1 : -1, 0], v.map((q) => [q[0] / 2, q[2] / 2]), [col, col, col, col]);
+      };
+      ceilQ(ceil, false, 'stoneV', ch === 'e' || ch === 'E' ? 0.3 : 0.55);
+      if (sill) ceilQ(sill, true, 'stoneV', 0.9);
+      ceilQ(topH, true, 'roofTop', 0.9);
+      if (ch === 'e' || ch === 'E') {
+        // Schacht: Blechverkleidung innen
+        for (let d = 0; d < 4; d++) {
+          const f = faceFrame(cx, cz, d);
+          if (!isWallCh(cellAt(...f.nb))) continue;
+          deco.add('iron', new THREE.BoxGeometry(f.n[0] ? 0.03 : CELL, 1.2, f.n[0] ? CELL : 0.03), mtx(x0 + 1 + f.n[0] * 0.985, 0.6, z0 + 1 + f.n[1] * 0.985));
+        }
+      }
+      continue;
+    }
     if (PLATFORM.has(ch)) {
       // Erhöhte Ebene (Steg, Treppenstufe, Galerie): Seiten bis zur Höhe der Nachbarzelle
       const ph = cellH(cx, cz);
@@ -364,7 +443,7 @@ export function buildWorld(scene, quality) {
           deco.add('tile', TILE_GEO, mtx(q.x, h + 0.05, q.z, q.ry, 0.28));
         }
       }
-      if (groundFace && !(PLATFORM.has(nch) && cellH(...f.nb) > 0.6)) placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights);
+      if (groundFace && !(PLATFORM.has(nch) && cellH(...f.nb) > 0.6) && !ceilAt(...f.nb) && nch !== 'L') placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights);
     }
     // Dachfläche
     G('roofTop').quad([[x0, h, z0 + CELL], [x0 + CELL, h, z0 + CELL], [x0 + CELL, h, z0], [x0, h, z0]], [0, 1, 0],
@@ -391,16 +470,17 @@ export function buildWorld(scene, quality) {
       return a;
     };
     const sc = key === 'cobF' ? 1 / 3 : key === 'sandF' ? 1 / 5 : key === 'flagF' ? 1 / 2.5 : key === 'balF' ? 1 / 2 : 1 / 3;
+    const wetK = ch === 'a' ? 0.5 : ch === 'e' || ch === 'E' ? 0.35 : 1;
     G(key).quad([[x0, 0, z0 + CELL], [x0 + CELL, 0, z0 + CELL], [x0 + CELL, 0, z0], [x0, 0, z0]], [0, 1, 0],
       [[x0 * sc, (z0 + CELL) * sc], [(x0 + CELL) * sc, (z0 + CELL) * sc], [(x0 + CELL) * sc, z0 * sc], [x0 * sc, z0 * sc]],
-      [ao(cx, cz + 1), ao(cx + 1, cz + 1), ao(cx + 1, cz), ao(cx, cz)]);
+      [ao(cx, cz + 1) * wetK, ao(cx + 1, cz + 1) * wetK, ao(cx + 1, cz) * wetK, ao(cx, cz) * wetK]);
     // Bordsteine zwischen Pflaster und Sand
     if (key === 'cobF' || key === 'flagF') {
       for (let d = 0; d < 4; d++) {
         const f = faceFrame(cx, cz, d);
         const [nx2, nz2] = f.nb;
         const nch = cellAt(nx2, nz2);
-        if (isWallCh(nch) || nch === 'w' || paved(nx2, nz2) || flagged(nx2, nz2) || PLATFORM.has(nch)) continue;
+        if (isWallCh(nch) || nch === 'w' || paved(nx2, nz2) || flagged(nx2, nz2) || PLATFORM.has(nch) || nch === 'a' || ch === 'a') continue;
         const cxm = x0 + 1 + f.n[0] * 0.95, czm = z0 + 1 + f.n[1] * 0.95;
         const geo = new THREE.BoxGeometry(f.n[0] ? 0.18 : 2, 0.07, f.n[0] ? 2 : 0.18);
         deco.add('stone', geo, mtx(cxm, 0.035, czm));
@@ -474,6 +554,12 @@ export function buildWorld(scene, quality) {
     const g = b.build();
     if (!g) continue;
     const m = new THREE.Mesh(g, mats[k]);
+    if (k === 'shallow') {
+      m.castShadow = false; m.receiveShadow = true; m.renderOrder = 2;
+      const nm = mats.shallow.normalMap;
+      m.onBeforeRender = () => { const t = performance.now() * 0.00003; nm.offset.set(t * 0.6, t); };
+      scene.add(m); continue;
+    }
     if (k === 'river') {
       // Wellen langsam verschieben
       m.castShadow = false; m.receiveShadow = true;
@@ -713,6 +799,7 @@ function buildProps(scene, T, mats, quality) {
   const crateMats = T.crate.map((t) => weather(new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughness: 0.85 }), 'generic', { tex: t.heightMap, depth: 0.012 }));
   const gLow = new RoundedBoxGeometry(0.97, 0.9, 0.97, 1, 0.015);
   const gTall = new RoundedBoxGeometry(0.97, 1.15, 0.97, 1, 0.015);
+  const gTop = new RoundedBoxGeometry(0.97, 0.7, 0.97, 1, 0.015);
   const inst = new Map();
   const put = (geo, mi, m) => {
     const k = geo.uuid + mi;
@@ -781,7 +868,17 @@ function buildProps(scene, T, mats, quality) {
       }
       continue;
     }
-    if (ch === 'c' || ch === 'C') {
+    if (ch === 'm') {
+      // Kistenstapel 1,6 m: nur mit Duck-Jump zu erklimmen
+      for (let k = 0; k < 4; k++) {
+        const ox = (k % 2) * 1 + 0.5, oz = Math.floor(k / 2) + 0.5;
+        const r = hsh(cx, cz, k + 30);
+        e.set(0, (r - 0.5) * 0.05, 0); q.setFromEuler(e); v.set(x0 + ox, 0.45, z0 + oz);
+        put(gLow, Math.floor(r * 3), new THREE.Matrix4().compose(v, q, sc));
+        e.set(0, (hsh(cz, cx, k + 31) - 0.5) * 0.1, 0); q.setFromEuler(e); v.set(x0 + ox, 0.9 + 0.35, z0 + oz);
+        put(gTop, Math.floor(hsh(cz, cx, k + 32) * 3), new THREE.Matrix4().compose(v, q, sc));
+      }
+    } else if (ch === 'c' || ch === 'C') {
       for (let k = 0; k < 4; k++) {
         const ox = (k % 2) * 1 + 0.5, oz = Math.floor(k / 2) + 0.5;
         const r = hsh(cx, cz, k);

@@ -16,7 +16,7 @@ import { XHAIR_DEFAULT, xhairCfg, drawXhair } from './crosshair.js';
 const $ = (id) => document.getElementById(id);
 let canvas = $('view');
 const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10, map: 'oase', full: 0, fps: 0, res: 0, api: 'auto',
-  lang: (navigator.language || 'de').startsWith('de') ? 'de' : 'en', raw: 1, invert: 0, keys: {}, xhair: {} };
+  lang: (navigator.language || 'de').startsWith('de') ? 'de' : 'en', raw: 1, invert: 0, wheel: 'weapon', keys: {}, xhair: {} };
 try { Object.assign(opts, JSON.parse(localStorage.getItem('sandsturm-opts') || '{}')); } catch { /* egal */ }
 const saveOpts = () => { try { localStorage.setItem('sandsturm-opts', JSON.stringify(opts)); } catch { /* egal */ } };
 
@@ -41,6 +41,7 @@ addTexts({
   bkNoFile: 'Herunterladen ist hier gesperrt. Bitte „Text kopieren“ nutzen.', bkCopied: 'In die Zwischenablage kopiert. Auf dem anderen Gerät unten einfügen.',
   bkCopyManual: 'Der Text steht unten markiert. Mit Strg+C kopieren.', bkBad: 'Das ist keine gültige Sandsturm-Sicherung.', bkDone: 'Übernommen: {0}.',
 }, {
+  wheel: 'Mouse wheel', wheelWeapon: 'Switch weapon', wheelJump: 'Jump (bunny hop)',
   tabStats: 'Statistics', tabBackup: 'Backup', stWeapons: 'Kills by weapon', stMaps: 'Maps', stReset: 'Reset statistics',
   bkExport: 'Export', bkExportHint: 'Saves key bindings, crosshair, mouse, sound and game options plus your statistics to a file. Graphics settings stay separate on each device.',
   bkSettings: 'Settings', bkStatsL: 'Statistics', bkFile: 'Save as file', bkCopy: 'Copy text', bkImport: 'Import',
@@ -71,6 +72,7 @@ function bindSeg(id, key, num = false, onChange = null) {
 }
 bindSeg('optMap', 'map', false, () => prebuild(opts.map)); bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optFull', 'full', true); bindSeg('optFps', 'fps', true); bindSeg('optRes', 'res', true); bindSeg('optApi', 'api');
 bindSeg('optVoice', 'voice', true); bindSeg('optRaw', 'raw', true); bindSeg('optInvert', 'invert', true);
+bindSeg('optWheel', 'wheel');
 bindSeg('optLang', 'lang', false, () => { setLang(opts.lang); refreshTexts(); });
 if (!gpuAvailable()) { const b = document.querySelector('#optApi [data-v="webgpu"]'); if (b) { b.disabled = true; b.title = t('noGpu'); } }
 
@@ -186,7 +188,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) Stats
 // Geräteabhängige Grafikoptionen (gfx, res, api, full, fps) werden bewusst nicht übertragen.
 const PORTABLE = {
   lang: ['de', 'en'], team: ['T', 'CT', 'auto'], size: [2, 3, 4, 5], difficulty: ['leicht', 'normal', 'schwer', 'gemischt'],
-  freeze: [3, 5, 10, 15, 20], raw: [0, 1], invert: [0, 1], voice: [0, 1], map: null,
+  freeze: [3, 5, 10, 15, 20], raw: [0, 1], invert: [0, 1], voice: [0, 1], wheel: ['weapon', 'jump'], map: null,
 };
 function exportData() {
   const out = { app: 'sandsturm', kind: 'backup', v: 1, created: new Date().toISOString() };
@@ -277,7 +279,7 @@ function importText(text) {
   if (done.length) bkMsg(t('bkDone', done.join(' + ')), true); else bkMsg(t('bkBad'), false);
 }
 function applyOptsToUI() {
-  const segs = { optMap: 'map', optTeam: 'team', optSize: 'size', optDiff: 'difficulty', optFreeze: 'freeze', optVoice: 'voice', optRaw: 'raw', optInvert: 'invert', optLang: 'lang' };
+  const segs = { optWheel: 'wheel', optMap: 'map', optTeam: 'team', optSize: 'size', optDiff: 'difficulty', optFreeze: 'freeze', optVoice: 'voice', optRaw: 'raw', optInvert: 'invert', optLang: 'lang' };
   for (const [id, key] of Object.entries(segs)) $(id).querySelectorAll('button').forEach((b) => b.classList.toggle('on', String(opts[key]) === b.dataset.v));
   $('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
   $('optVol').value = opts.volume; Sound.setVolume(opts.volume); Voice.setVolume(opts.volume);
@@ -535,6 +537,8 @@ addEventListener('mouseup', (e) => {
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('wheel', (e) => {
   if (!game || !locked() || !game.player.alive) return;
+  // Mausrad springt (für Bunny-Hopping), wenn so eingestellt
+  if (opts.wheel === 'jump') { game.player.input.jumpPulse = true; return; }
   const order = ['primary', 'secondary', 'knife', 'he', 'flash', 'smoke', 'c4'];
   const p = game.player;
   const avail = order.filter((s) => p.hasSlot(s));

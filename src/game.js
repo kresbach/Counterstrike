@@ -22,6 +22,7 @@ import { Effects } from './effects.js';
 import { HUD } from './hud.js';
 import { Sound } from './audio.js';
 import { Stats } from './stats.js';
+import { Props } from './props.js';
 
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 const HIT_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 };
@@ -67,6 +68,8 @@ export class Game {
     this.lights = createLights(this.scene, Q);
     this.lights.follow(new THREE.Vector3(60, 0, 64));
     this.world = buildWorld(this.scene, Q) || {};
+    this.props = new Props(this, this.scene);
+    this.shadowBump = 0;
     // Schneefall: drei durchsichtige Zylinder um die Kamera mit nach unten wandernder Flockentextur
     this.snow = null;
     if (MAP.theme === 'schnee') {
@@ -284,6 +287,7 @@ export class Game {
   // ================= Runden =================
   newRound() {
     this.effects.clear();
+    this.props.reset(); this.shadowBump++;
     for (const d of this.drops) this.scene.remove(d.mesh);
     this.drops = [];
     for (const g of this.grenades) this.scene.remove(g.mesh);
@@ -299,7 +303,7 @@ export class Game {
       e.planting = 0; e.defusing = 0; e.blindUntil = 0; e.pendingThrow = null; e.reloadEnd = 0; e.zoom = 0; e.rezoomAt = 0;
       const s = sp[e.team].pop();
       e.pos.set(s.x + (Math.random() - 0.5) * 0.4, 0, s.z + (Math.random() - 0.5) * 0.4);
-      e.vel.set(0, 0, 0); e.onGround = true; e.crouchAmt = 0;
+      e.vel.set(0, 0, 0); e.onGround = true; e.crouchAmt = 0; e.onLadder = false; e.airDucked = false; e.stamina = 0; e.inWater = false;
       e.yaw = e.team === 'T' ? 0 : Math.PI; e.pitch = 0; e.punchP = e.punchY = 0;
       e.cur = e.bestSlot(); e.switchEnd = 0;
       e.frozen = true;
@@ -658,9 +662,24 @@ export class Game {
       if (!wh) { if (showTracer) this.effects.tracer(muzzle, o.clone().addScaledVector(dir, 80)); return; }
       const hp = new THREE.Vector3(wh.x, wh.y, wh.z);
       if (showTracer) this.effects.tracer(muzzle, hp);
+      // Zerbrechliches: Glas lässt die Kugel ungebremst durch, Kisten und Gitter nehmen Schaden
+      if (wh.cell === 'G' || wh.cell === 'x' || wh.cell === 'E') {
+        const broke = this.props.hit(wh, damage, dir);
+        if (wh.cell === 'G' && (broke || wh.y > 1.0)) {
+          o = hp.clone().addScaledVector(dir, 0.05); remaining -= wh.dist + 0.05; travelled += wh.dist + 0.05;
+          continue;
+        }
+        if (broke) { o = hp.clone().addScaledVector(dir, 0.02); remaining -= wh.dist; travelled += wh.dist; damage *= 0.85; continue; }
+      }
+      const waterHit = wh.ny > 0.9 && wh.y < 0.05 && cellAt(Math.floor(wh.x / CELL), Math.floor(wh.z / CELL)) === 'a';
+      if (waterHit) {
+        this.effects.splash(wh.x, 0.25, wh.z, 0.5);
+        if (this.isNear(hp, 25)) Sound.water(new THREE.Vector3(wh.x, 0.25, wh.z), false, 0.25);
+        return;
+      }
       if (!wh.sky) {
-        const wood = wh.cell === 'c' || wh.cell === 'C' || wh.cell === 'D';
-        this.effects.impact(wh.x, wh.y, wh.z, wh.nx, wh.ny, wh.nz, wood ? 0x8a6a40 : 0xd8c49a, wood ? 'wood' : wh.cell === 'b' ? 'metal' : 'stone');
+        const wood = wh.cell === 'c' || wh.cell === 'C' || wh.cell === 'D' || wh.cell === 'O' || wh.cell === 'x' || wh.cell === 'm';
+        this.effects.impact(wh.x, wh.y, wh.z, wh.nx, wh.ny, wh.nz, wood ? 0x8a6a40 : 0xd8c49a, wood ? 'wood' : wh.cell === 'b' || wh.cell === 'E' ? 'metal' : 'stone');
         if (this.isNear(hp, 25)) { Sound.impact(hp); Sound.ricochet(hp); }
       }
       if (pens > 0 && wh.pen) {
@@ -695,7 +714,11 @@ export class Game {
       return true;
     }
     const wh = raycastWorld(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, range);
-    if (wh) { this.effects.impact(wh.x, wh.y, wh.z, wh.nx, wh.ny, wh.nz); return true; }
+    if (wh) {
+      if (wh.cell === 'G' || wh.cell === 'x' || wh.cell === 'E') this.props.hit(wh, dmg, dir);
+      this.effects.impact(wh.x, wh.y, wh.z, wh.nx, wh.ny, wh.nz);
+      return true;
+    }
     return false;
   }
 
@@ -985,6 +1008,7 @@ export class Game {
     if (g.type === 'he') {
       this.effects.explosion(p);
       Sound.explosion(p, false);
+      this.props.blast(p, 6);
       for (const e of this.entities) {
         if (!e.alive) continue;
         const c = new THREE.Vector3(e.pos.x, e.pos.y + 1, e.pos.z);
@@ -1051,6 +1075,24 @@ export class Game {
     return false;
   }
 
+  markShadowDirty() { this.shadowBump++; }
+  emitNoiseAt(pos, radius) {
+    for (const e of this.entities) if (e.isBot && e.alive && e.pos.distanceToSquared(pos) < radius * radius) e.brain.hear(pos);
+  }
+  // Wasser: Spritzer und Plätschern
+  splash(e, strength = 1) {
+    const own = e === this.viewEntity();
+    if (this.isNear(e.pos, 30)) this.effects.splash(e.pos.x, 0.25, e.pos.z, strength);
+    if (own) Sound.water(null, true, strength);
+    else if (this.isNear(e.pos, 34)) Sound.water(new THREE.Vector3(e.pos.x, 0.3, e.pos.z), false, strength);
+    this.emitNoise(e, 14 + strength * 8);
+  }
+  // Sturz aus großer Höhe
+  fallDamage(e, dmg) {
+    if (dmg < 1 || !e.alive) return;
+    if (e === this.player) this.hud.notice('Sturzschaden: ' + Math.round(dmg), 1.5);
+    this.damage(e, dmg, null, { id: 'fall', name: 'Sturz' }, 'none', new THREE.Vector3(0, 1, 0), null);
+  }
   emitNoise(src, radius, pos = null) {
     const p = pos || src.pos;
     for (const e of this.entities) {
@@ -1065,7 +1107,15 @@ export class Game {
     if (!own && !this.isNear(e.pos, 34)) return;
     const cx = Math.floor(e.pos.x / CELL), cz = Math.floor(e.pos.z / CELL);
     let surf = 'sand';
-    if (e.pos.y > 0.4) surf = MAP.theme === 'hafen' || MAP.id === 'werft' ? 'metal' : 'stone';
+    if (cellAt(cx, cz) === 'a' && e.pos.y < 0.3) {
+      if (this.isNear(e.pos, 30)) this.effects.splash(e.pos.x, 0.25, e.pos.z, 0.45);
+      if (own) { Sound.water(null, true, 0.5); return; }
+      const occl0 = !lineOfSight(this.camera.position, tmpC.set(e.pos.x, e.pos.y + 1.4, e.pos.z));
+      Sound.water(tmpB.set(e.pos.x, 0.3, e.pos.z), false, 0.5, occl0);
+      return;
+    }
+    if (cellAt(cx, cz) === 'e' || cellAt(cx, cz) === 'E') surf = 'metal';
+    else if (e.pos.y > 0.4) surf = MAP.theme === 'hafen' || MAP.id === 'werft' || e.pos.y > 4 ? 'metal' : 'stone';
     else if (cellAt(cx, cz) === 'g') surf = 'grass';
     else if (roofAt(cx, cz) || (MAP.concrete && MAP.concrete(cx, cz)) || (MAP.flag && MAP.flag(cx, cz)) || (MAP.paved && MAP.paved(cx, cz))) surf = 'stone';
     if (own) { Sound.step(null, true, surf); return; }
@@ -1194,6 +1244,7 @@ export class Game {
     this.bombMesh.visible = false; this.bombLight.intensity = 0;
     this.effects.bigExplosion(b.pos);
     Sound.explosion(b.pos, true);
+    this.props.blast(b.pos, 16);
     this.endRound('T', 'bomb');
     for (const e of this.entities) {
       if (!e.alive) continue;
@@ -1257,6 +1308,12 @@ export class Game {
     for (const e of this.entities) if (e.isBot && e.alive) e.brain.update(dt);
     // Bewegung & Waffen
     for (const e of this.entities) e.update(dt);
+    // Benutzen-Taste: Türen
+    for (const e of this.entities) {
+      if (e.alive && e.input.use && !e.useLatch && !e.planting && !e.defusing) this.props.use(e);
+      e.useLatch = e.input.use;
+    }
+    this.props.update(dt);
     this.resolveCollisions();
     this.updateBomb(dt);
     this.tactics.update();
@@ -1421,7 +1478,7 @@ export class Game {
     }
     for (const g of this.grenades) if (g.mesh) { n++; sig = (sig * 31 + q(g.mesh.position.x) + q(g.mesh.position.y) * 3 + q(g.mesh.position.z) * 5) | 0; }
     for (const d of this.drops) if (!d.rest) { n++; sig = (sig * 31 + q(d.pos.x) + q(d.pos.y) * 3 + q(d.pos.z) * 5) | 0; }
-    sig = (sig * 31 + n) | 0;
+    sig = (sig * 31 + n + this.shadowBump * 977) | 0;
     // nahe Figuren bewegen auch im Stand Arme und Oberkörper: dann wenigstens 8-mal je Sekunde auffrischen
     const idleRefresh = n > 0 && this.now - this.shadowAt > 0.125;
     // „Schön“: höchstens jedes zweite Bild (30 Hz), „Ultra“: jedes Bild

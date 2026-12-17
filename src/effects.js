@@ -198,17 +198,28 @@ export class Effects {
     this.rings.push({ m, t: 0, dur, maxR });
   }
 
-  throwDebris(pos, n, speed) {
+  throwDebris(pos, n, speed, mat = this.debrisMat, size = 1, floor = 0.03, spread = 0) {
     for (let i = 0; i < n; i++) {
-      const m = new THREE.Mesh(this.debrisGeo, this.debrisMat);
-      m.position.copy(pos); m.position.y += 0.3;
-      const s = 0.5 + Math.random();
-      m.scale.set(s, s * 0.6, s);
+      const m = new THREE.Mesh(this.debrisGeo, mat);
+      m.position.copy(pos); m.position.y += spread ? (Math.random() - 0.3) * spread : 0.3;
+      if (spread) { m.position.x += (Math.random() - 0.5) * spread; m.position.z += (Math.random() - 0.5) * spread; }
+      const s = (0.5 + Math.random()) * size;
+      m.scale.set(s, s * 0.6, s * (mat === this.debrisMat ? 1 : 0.3 + Math.random()));
       m.castShadow = false;
       this.scene.add(m);
       const a = Math.random() * Math.PI * 2;
-      this.debris.push({ m, v: new THREE.Vector3(Math.cos(a) * speed * Math.random(), 3 + Math.random() * speed, Math.sin(a) * speed * Math.random()), w: new THREE.Vector3(Math.random() * 10, Math.random() * 10, 0), t: 0 });
+      this.debris.push({ m, v: new THREE.Vector3(Math.cos(a) * speed * Math.random(), (spread ? 1 : 3) + Math.random() * speed, Math.sin(a) * speed * Math.random()), w: new THREE.Vector3(Math.random() * 10, Math.random() * 10, 0), t: 0, floor });
     }
+  }
+  // Wasserspritzer (Schritt, Landung, Einschlag)
+  splash(x, y, z, strength = 1) {
+    const n = Math.round(4 + strength * 8);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.random() * 0.25 * strength;
+      this.particle(x + Math.cos(a) * r, y, z + Math.sin(a) * r, Math.cos(a) * (0.4 + Math.random()) * strength, 1.5 + Math.random() * 2.2 * strength, Math.sin(a) * (0.4 + Math.random()) * strength,
+        0xcfe4ee, 0.05 + Math.random() * 0.05, 0.45 + Math.random() * 0.3, 0.2, 9.8, 0.7, this.soft, 0.6);
+    }
+    this.particle(x, y + 0.05, z, 0, 0.2, 0, 0xe8f2f6, 0.25 * strength + 0.15, 0.5, 1.6, 0, 0.35, this.smokeTex, 3);
   }
 
   explosion(pos) {
@@ -336,11 +347,12 @@ export class Effects {
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i];
       d.t += dt;
-      if (d.m.position.y > 0.03) {
+      const fl = d.floor ?? 0.03;
+      if (d.m.position.y > fl) {
         d.v.y -= 9.8 * dt;
         d.m.position.addScaledVector(d.v, dt);
         d.m.rotation.x += d.w.x * dt; d.m.rotation.y += d.w.y * dt;
-      } else d.m.position.y = 0.03;
+      } else d.m.position.y = fl;
       if (d.t > 6) { this.scene.remove(d.m); this.debris.splice(i, 1); }
     }
     // Druckwelle

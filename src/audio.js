@@ -215,7 +215,76 @@ export const Sound = {
       noise(o.node, t + 0.01, 0.07, 'bandpass', 3200 + r * 900, 1.2, 0.006, 0.28);
     }
   },
-  land(pos) { if (!ctx) return; const o = out(pos, 3, 0.5); noise(o.node, ctx.currentTime, 0.12, 'lowpass', 350, 1, 0.003, 1); },
+  land(pos, hard = false) {
+    if (!ctx) return;
+    const o = out(pos, 3, hard ? 0.9 : 0.5); const t = ctx.currentTime;
+    noise(o.node, t, hard ? 0.22 : 0.12, 'lowpass', hard ? 260 : 350, 1, 0.003, 1);
+    if (hard) { tone(o.node, t, 0.2, 90, 'sine', 0.8, 45); noise(o.node, t + 0.02, 0.12, 'bandpass', 1400, 1.2, 0.004, 0.4); }
+  },
+  // Sprossen einer Metallleiter
+  ladder(pos) {
+    if (!ctx) return;
+    const o = pos ? outHrtf(pos, 6, 0.8) : out(null, 2, 0.3);
+    if (!o.node) return;
+    const t = ctx.currentTime, r = Math.random();
+    tone(o.node, t, 0.12, 330 + r * 60, 'triangle', 0.45, 250);
+    tone(o.node, t, 0.08, 1250 + r * 200, 'square', 0.06);
+    noise(o.node, t, 0.05, 'bandpass', 2400, 2.5, 0.001, 0.35);
+  },
+  // Waten durchs Wasser / Aufklatschen
+  water(pos, own, strength = 0.6, occl = false) {
+    if (!ctx) return;
+    const o = own ? out(null, 2, 0.3 * strength + 0.1) : outHrtf(pos, 6, 0.6 + strength * 0.4, occl);
+    if (!o.node) return;
+    const t = ctx.currentTime, r = Math.random();
+    noise(o.node, t, 0.16 + strength * 0.15, 'bandpass', 900 + r * 500, 0.9, 0.01, 0.8, 2400 + r * 900);
+    noise(o.node, t + 0.03, 0.22 + strength * 0.2, 'highpass', 3000, 0.6, 0.02, 0.35);
+    for (let i = 0; i < 3; i++) tone(o.node, t + 0.02 + i * 0.045 + r * 0.02, 0.05, 700 + Math.random() * 900, 'sine', 0.12, 1500 + Math.random() * 800);
+  },
+  // Tür: Knarren beim Öffnen, dumpfer Schlag beim Schließen
+  door(pos, open) {
+    if (!ctx) return;
+    const o = out(pos, 7, 0.75, 0.4);
+    if (!o.node) return;
+    const t = ctx.currentTime;
+    if (open) {
+      const n = 3 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < n; i++) tone(o.node, t + i * 0.07, 0.09, 260 + Math.random() * 180, 'sawtooth', 0.12, 200 + Math.random() * 300);
+      noise(o.node, t, 0.4, 'bandpass', 700, 3, 0.05, 0.25, 500);
+    } else {
+      noise(o.node, t + 0.25, 0.18, 'lowpass', 300, 1, 0.003, 1);
+      tone(o.node, t + 0.25, 0.15, 110, 'sine', 0.6, 70);
+      tone(o.node, t + 0.28, 0.05, 1900, 'square', 0.08);
+    }
+  },
+  // Zerbrechen: Glas, Holz, Metallgitter
+  shatter(pos, kind) {
+    if (!ctx) return;
+    const o = out(pos, 9, 0.9, 0.5);
+    if (!o.node) return;
+    const t = ctx.currentTime;
+    if (kind === 'glass') {
+      noise(o.node, t, 0.5, 'highpass', 3500, 0.7, 0.001, 0.9);
+      for (let i = 0; i < 9; i++) tone(o.node, t + Math.random() * 0.35, 0.06, 2500 + Math.random() * 4500, 'sine', 0.15, 2000 + Math.random() * 3000);
+    } else if (kind === 'metal') {
+      tone(o.node, t, 0.35, 420, 'triangle', 0.5, 300);
+      tone(o.node, t, 0.25, 1650, 'square', 0.08, 1300);
+      noise(o.node, t, 0.15, 'bandpass', 2200, 2, 0.001, 0.6);
+      tone(o.node, t + 0.3, 0.2, 380, 'triangle', 0.35, 330);
+    } else {
+      noise(o.node, t, 0.3, 'bandpass', 500, 1.2, 0.002, 1, 250);
+      noise(o.node, t + 0.04, 0.2, 'bandpass', 1500, 2, 0.002, 0.5);
+      tone(o.node, t, 0.12, 120, 'sine', 0.5, 70);
+    }
+  },
+  // Treffer an Glas/Holz/Gitter ohne Zerbrechen
+  thunk(pos, kind) {
+    if (!ctx) return;
+    const o = out(pos, 4, 0.4); if (!o.node) return;
+    const t = ctx.currentTime;
+    if (kind === 'metal') tone(o.node, t, 0.1, 900 + Math.random() * 300, 'triangle', 0.3, 700);
+    else noise(o.node, t, 0.07, 'bandpass', 700 + Math.random() * 300, 1.5, 0.001, 0.8);
+  },
   hit(pos, headshot, helmet) {
     if (!ctx) return;
     const o = out(pos, 6, 0.8);

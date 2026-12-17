@@ -244,7 +244,7 @@ export class BotBrain {
     // Feststecken?
     if (now > this.stuckCheck) {
       const moved = Math.hypot(e.pos.x - this.stuckPos.x, e.pos.z - this.stuckPos.z);
-      if (this.wantsMove && moved < 0.35 && !e.frozen) {
+      if (this.wantsMove && moved < 0.35 && !e.frozen && !e.onLadder) {
         this.unstickUntil = now + 0.6; this.strafeDir = Math.random() < 0.5 ? -1 : 1;
         this.path = null;
         if (Math.random() < 0.5) e.input.jump = true;
@@ -442,6 +442,8 @@ export class BotBrain {
     const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw);
     const rx = Math.cos(e.yaw), rz = -Math.sin(e.yaw);
     inp.f = (dx * fx + dz * fz) * sk; inp.s = (dx * rx + dz * rz) * sk;
+    // geschlossene Tür im Weg: öffnen
+    if (this.g.props) this.g.props.botDoorAhead(e, dx, dz);
   }
 
   avoidTeammates() {

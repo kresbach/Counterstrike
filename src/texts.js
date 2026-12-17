@@ -25,7 +25,7 @@ const PH = {
   'Schalldämpfer aufgesetzt': 'Silencer attached', 'Schalldämpfer abgenommen': 'Silencer removed',
   'Feuerstoß-Modus': 'Burst mode', 'Automatik-Modus': 'Automatic mode', 'Einzelfeuer': 'Semi-automatic',
   'Halbautomatik': 'Semi-automatic', 'Vollautomatik': 'Full auto',
-  'Welt': 'World', 'TOT': 'DEAD', 'Ego-Sicht': 'first person', 'Verfolgerkamera': 'chase camera',
+  'Sturz': 'Fall', 'Welt': 'World', 'TOT': 'DEAD', 'Ego-Sicht': 'first person', 'Verfolgerkamera': 'chase camera',
   // ---- Waffen & Ausrüstung ----
   'Messer': 'Knife', 'HE-Granate': 'HE grenade', 'Blendgranate': 'Flashbang', 'Rauchgranate': 'Smoke grenade', 'C4-Sprengsatz': 'C4 explosive',
   'Kevlar-Weste': 'Kevlar vest', 'Kevlar + Helm': 'Kevlar + helmet', 'Entschärfungsset': 'Defuse kit', 'Primärmunition': 'Primary ammo', 'Sekundärmunition': 'Secondary ammo',
@@ -59,6 +59,7 @@ const RULES = [
   [/^Runde (\d+)$/, (m) => `Round ${m[1]}`],
   [/^Getötet von (.+) \((.+?)(, Kopfschuss)?\)$/, (m) => `Killed by ${m[1]} (${tl(m[2])}${m[3] ? ', headshot' : ''})`],
   [/^Aufgehoben: (.+)$/, (m) => `Picked up: ${tl(m[1])}`],
+  [/^Sturzschaden: (\d+)$/, (m) => `Fall damage: ${m[1]}`],
   [/^Sammeln vor (.+) – warten auf das Team\.$/, (m) => `Regroup before ${m[1]} – waiting for the team.`],
   [/^Rauch auf (.+) – dann rein!$/, (m) => `Smoke ${m[1]} – then go in!`],
   [/^Blendgranate – rein auf (.+)!$/, (m) => `Flash out – push ${m[1]}!`],
