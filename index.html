@@ -120,6 +120,23 @@
   .binds .b button { min-width: 92px; background: rgba(255, 255, 255, 0.07); color: #f0e6d0; border: 1px solid rgba(255, 220, 150, 0.3); padding: 4px 8px; border-radius: 4px; cursor: pointer; font: inherit; font-size: 13px; }
   .binds .b button.wait { background: #e8b04a; color: #1b1308; }
   .binds .b button.dup { border-color: #ff6a4a; color: #ffb09a; }
+  .stgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 6px 0 12px; }
+  .stgrid .s { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 220, 150, 0.18); border-radius: 6px; padding: 8px 10px; }
+  .stgrid .s b { display: block; font-size: 22px; color: #e8b04a; font-variant-numeric: tabular-nums; }
+  .stgrid .s span { font-size: 12px; opacity: 0.75; }
+  .stcols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .stcols h3, #tab-backup h3 { font-size: 15px; margin: 6px 0 6px; color: #e8b04a; }
+  .stlist .r { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; padding: 3px 0; border-bottom: 1px solid rgba(255, 220, 150, 0.08); font-variant-numeric: tabular-nums; }
+  .stlist .r i { font-style: normal; opacity: 0.7; }
+  .stlist .bar { height: 3px; background: #e8b04a; opacity: 0.6; margin-top: 2px; border-radius: 2px; }
+  .strow { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+  .strow .hint { margin: 0; }
+  .bkchk { display: flex; gap: 18px; margin: 6px 0; }
+  .bkchk label { cursor: pointer; }
+  .bkbtns { display: flex; gap: 8px; margin: 6px 0; }
+  #bkText { width: 100%; height: 90px; box-sizing: border-box; background: rgba(0, 0, 0, 0.35); color: #f0e6d0; border: 1px solid rgba(255, 220, 150, 0.3); border-radius: 5px; font: 12px ui-monospace, monospace; padding: 6px; resize: vertical; }
+  .bkmsg { min-height: 18px; font-size: 13.5px; margin-top: 4px; }
+  .bkmsg.ok { color: #8fe08f; } .bkmsg.err { color: #ff8a6a; }
   .xwrap { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
   .xprev { width: 170px; height: 170px; border-radius: 8px; position: relative; flex: none; background: linear-gradient(180deg, #9fb8cf 0%, #d9c49e 48%, #8c7050 52%, #5e4a34 100%); border: 1px solid rgba(255, 220, 150, 0.3); }
   .xprev .xc { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
@@ -172,8 +189,8 @@
 <div id="menu" class="screen">
   <div class="card">
     <h1>SANDSTURM</h1>
-    <div class="sub" data-i18n="sub">Taktik-Shooter · Sechs Karten · Angreifer gegen Verteidiger mit Bots</div>
-    <div class="tabs" id="tabs"><button data-tab="game" class="on" data-i18n="tabGame">Spiel</button><button data-tab="gfx" data-i18n="tabGfx">Grafik</button><button data-tab="ctrl" data-i18n="tabCtrl">Steuerung</button><button data-tab="xhair" data-i18n="tabXhair">Fadenkreuz</button></div>
+    <div class="sub" data-i18n="sub">Taktik-Shooter · Acht Karten · Angreifer gegen Verteidiger mit Bots</div>
+    <div class="tabs" id="tabs"><button data-tab="game" class="on" data-i18n="tabGame">Spiel</button><button data-tab="gfx" data-i18n="tabGfx">Grafik</button><button data-tab="ctrl" data-i18n="tabCtrl">Steuerung</button><button data-tab="xhair" data-i18n="tabXhair">Fadenkreuz</button><button data-tab="stats" data-i18n="tabStats">Statistik</button><button data-tab="backup" data-i18n="tabBackup">Sichern</button></div>
     <div class="tab" id="tab-game">
       <div class="opt"><label data-i18n="lang">Sprache</label><div class="seg" id="optLang"><button data-v="de" class="on">Deutsch</button><button data-v="en">English</button></div></div>
       <div class="opt"><label data-i18n="map">Karte</label><div class="seg" id="optMap"><button data-v="oase" class="on" data-i18n="mapOase">Oase (Wüste)</button><button data-v="altstadt" data-i18n="mapAltstadt">Altstadt (Mittelmeer)</button><button data-v="borgo" data-i18n="mapBorgo">Borgo (Toskana)</button><button data-v="tempel" data-i18n="mapTempel">Tempel (Dschungel)</button><button data-v="werft" data-i18n="mapWerft">Werft (Hafen)</button><button data-v="zitadelle" data-i18n="mapZitadelle">Zitadelle (Wüstenfestung)</button><button data-v="bergdorf" data-i18n="mapBergdorf">Bergdorf (Schnee)</button><button data-v="bahnhof" data-i18n="mapBahnhof">Bahnhof (Stadt)</button></div></div>
@@ -217,6 +234,27 @@
           <button class="btn small" id="xReset" data-i18n="xReset">Zurücksetzen</button>
         </div>
       </div>
+    </div>
+    <div class="tab hidden" id="tab-stats">
+      <div class="stgrid" id="stGrid"></div>
+      <div class="stcols">
+        <div><h3 data-i18n="stWeapons">Kills nach Waffe</h3><div class="stlist" id="stWeapons"></div></div>
+        <div><h3 data-i18n="stMaps">Karten</h3><div class="stlist" id="stMaps"></div></div>
+      </div>
+      <div class="strow"><span class="hint" id="stSince"></span><button class="btn small" id="stReset" data-i18n="stReset">Statistik zurücksetzen</button></div>
+    </div>
+    <div class="tab hidden" id="tab-backup">
+      <h3 data-i18n="bkExport">Exportieren</h3>
+      <div class="hint" data-i18n="bkExportHint">Speichert Tastenbelegung, Fadenkreuz, Maus, Ton und Spieloptionen sowie die Statistik in einer Datei. Grafikeinstellungen bleiben auf jedem Gerät eigene.</div>
+      <div class="bkchk"><label><input type="checkbox" id="bkSet" checked> <span data-i18n="bkSettings">Einstellungen</span></label><label><input type="checkbox" id="bkStats" checked> <span data-i18n="bkStatsL">Statistik</span></label></div>
+      <div class="bkbtns"><button class="btn small" id="bkFile" data-i18n="bkFile">Als Datei speichern</button><button class="btn small" id="bkCopy" data-i18n="bkCopy">Text kopieren</button></div>
+      <h3 data-i18n="bkImport">Importieren</h3>
+      <div class="hint" data-i18n="bkImportHint">Datei öffnen oder den kopierten Text unten einfügen.</div>
+      <div class="opt"><label data-i18n="bkMode">Statistik beim Import</label><div class="seg" id="bkMode"><button data-v="replace" class="on" data-i18n="bkReplace">Ersetzen</button><button data-v="merge" data-i18n="bkMerge">Hinzuzählen</button></div></div>
+      <div class="bkbtns"><button class="btn small" id="bkOpen" data-i18n="bkOpen">Datei öffnen …</button><input type="file" id="bkInput" accept=".json,application/json,text/plain" hidden></div>
+      <textarea id="bkText" spellcheck="false" placeholder="{ &quot;app&quot;: &quot;sandsturm&quot;, … }"></textarea>
+      <div class="bkbtns"><button class="btn small" id="bkApply" data-i18n="bkApply">Text übernehmen</button></div>
+      <div class="bkmsg" id="bkMsg"></div>
     </div>
     <button class="btn primary" id="startBtn" data-i18n="start">Spiel starten</button>
     <div class="keys" id="keyHelp"></div>

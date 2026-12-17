@@ -21,6 +21,7 @@ import { buildWorld } from './world.js';
 import { Effects } from './effects.js';
 import { HUD } from './hud.js';
 import { Sound } from './audio.js';
+import { Stats } from './stats.js';
 
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 const HIT_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 };
@@ -29,6 +30,7 @@ export class Game {
   constructor(canvas, opts, gpuRenderer = null) {
     this.opts = opts;
     loadMap(opts.map || 'oase');
+    this.mapId = opts.map || 'oase'; this.startedAt = performance.now();
     if (opts.freeze != null) ROUND.freeze = Math.max(1, Math.min(30, +opts.freeze || 10));
     this.canvas = canvas;
     this.now = 0;
@@ -386,6 +388,7 @@ export class Game {
     if (this.botMem) this.botMem.endRound(winner, this.bomb.site || (this.botMem.cur && this.botMem.cur.site));
     Sound.jingle(winner === this.player.team);
     this.lastWinner = winner;
+    Stats.round(winner === this.player.team);
   }
 
   afterRoundEnd() {
@@ -416,6 +419,7 @@ export class Game {
     const p = this.player.team;
     const won = this.score[p] > this.score[p === 'T' ? 'CT' : 'T'];
     const tie = this.score.T === this.score.CT;
+    Stats.game(this.mapId || 'oase', tie ? 'tie' : won ? 'win' : 'loss', this.player.kills, (performance.now() - this.startedAt) / 1000);
     this.onGameOver && this.onGameOver(tie ? 'Unentschieden' : won ? 'Sieg!' : 'Niederlage', `Endstand ${this.score.T} : ${this.score.CT} (T : CT) · Deine Bilanz: ${this.player.kills} Kills, ${this.player.deaths} Tode`);
   }
 
@@ -696,6 +700,7 @@ export class Game {
   }
 
   damage(v, amount, att, def, group, dir, hitPos) {
+    const hpBefore = v.hp;
     if (!v.alive) return;
     if (att && att !== v && att.team === v.team) {
       // Kein Eigenbeschuss, aber Treffer sichtbar
@@ -719,6 +724,9 @@ export class Game {
       this.effects.blood(hitPos.x, hitPos.y, hitPos.z, dir, group === 'head');
       if (v.model) v.model.hit(hitPos);
       if (this.isNear(hitPos, 30) || att === this.player) Sound.hit(att === this.player ? null : hitPos, group === 'head', v.helmet);
+    }
+    if (att === this.player && v !== att && v.team !== att.team) {
+      if (group !== 'none' && def.type !== 'knife') Stats.hit(Math.min(d, hpBefore)); else Stats.add('damage', Math.min(d, hpBefore));
     }
     if (att === this.player && v !== att && group !== 'none') {
       this.hud.hitConfirm(group === 'head', v.hp <= 0);
@@ -746,7 +754,7 @@ export class Game {
     v.deathDir = Math.random() < 0.5 ? 1 : -1;
     if (att && att !== v) {
       if (att.team === v.team) { att.kills--; this.addMoney(att, MONEY.teamkill); }
-      else { att.kills++; this.addMoney(att, def.reward ?? MONEY.kill); }
+      else { att.kills++; this.addMoney(att, def.reward ?? MONEY.kill); if (att === this.player) Stats.kill(def.id || (def.name === 'HE-Granate' ? 'he' : 'other'), hs); }
     }
     this.hud.kill(att, v, def, hs, this._wallbang);
     if (att && att !== v && att.team !== v.team) this.shout(att, 'kill', 0.3);
@@ -756,6 +764,7 @@ export class Game {
     for (const n of ['he', 'flash', 'smoke']) if (v.nades[n] > 0 && v.cur === n) { /* gezogene Granate geht verloren */ }
     if (v.hasBomb) this.dropBomb(v);
     if (v === this.player) {
+      Stats.add('deaths');
       this.specTarget = null; this.deathCamUntil = this.now + 2.2;
       this.killer = att;
       this.hud.closeBuy(false);
@@ -1067,6 +1076,7 @@ export class Game {
   }
 
   onShot(e, def, silenced) {
+    if (e === this.player) Stats.shot();
     if (e === this.player) this.viewmodel.fire();
     else if (this.isNear(e.pos, 60)) {
       if (!silenced) { e.model.fire(); this.effects.muzzle(e.model.muzzleWorld(new THREE.Vector3())); }
@@ -1143,6 +1153,7 @@ export class Game {
           b.state = 'defused'; e.defusing = 0; b.defuser = null;
           this.bombLight.intensity = 0;
           this.addMoney(e, 300);
+          if (e === this.player) Stats.add('defuses');
           this.endRound('CT', 'defuse');
           return;
         }
@@ -1163,6 +1174,7 @@ export class Game {
   plantBomb(e, site) {
     const b = this.bomb;
     e.hasBomb = false; e.planting = 0;
+    if (e === this.player) Stats.add('plants');
     e.select(e.bestSlot(), true);
     b.state = 'planted'; b.site = site;
     b.pos.set(e.pos.x - Math.sin(e.yaw) * 0.4, e.pos.y + 0.05, e.pos.z - Math.cos(e.yaw) * 0.4);

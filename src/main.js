@@ -3,7 +3,9 @@ import { Game } from './game.js';
 import { Sound } from './audio.js';
 import { preload } from './textures.js';
 import { createGpuRenderer, gpuAvailable } from './gpu.js';
-import { setLang, applyStatic, t, addTexts } from './i18n.js';
+import { setLang, applyStatic, t, addTexts, lang } from './i18n.js';
+import { Stats, sanitize, mergeStats } from './stats.js';
+import { WEAPONS } from './weapons.js';
 import { Voice } from './voice.js';
 import { RADIO_GROUPS, issueRadio } from './radio.js';
 import { prebuild, waitPrebuilt, rememberJobs, resetJobLog, setStorePaused } from './texpool.js';
@@ -28,6 +30,30 @@ addTexts({
   noGpu: 'This browser does not support WebGPU',
   gpuOff: 'WebGPU was switched off automatically here ({0}). Choose “WebGPU” to try again.',
   gpuFail: 'WebGPU produced no image on this device ({0}). The game now runs with WebGL.',
+});
+addTexts({
+  stGames: 'Spiele', stWinRate: 'Siegquote · {0} S / {1} N / {2} U', stRounds: 'Runden gewonnen · {0} Runden', stTime: 'Spielzeit',
+  stKills: 'Kills', stDeaths: 'Tode', stKd: 'K/D-Verhältnis', stHs: 'Kopfschüsse (Anteil der Kills)',
+  stAcc: 'Trefferquote · {0} Schüsse', stAdr: 'Schaden pro Runde', stBomb: 'Bomben gelegt / entschärft', stBest: 'Meiste Kills in einem Spiel',
+  stHe: 'HE-Granate', stOther: 'Sonstiges', stNone: 'Noch keine Daten.', stMapLine: '{0} Spiele · {1} Siege', stSince: 'Erfasst seit {0}',
+  stResetQ: 'Statistik wirklich löschen?', bkSettings: 'Einstellungen', bkStatsL: 'Statistik',
+  bkNothing: 'Bitte mindestens Einstellungen oder Statistik auswählen.', bkSaved: 'Datei „{0}“ wird heruntergeladen. Falls nichts passiert: „Text kopieren“ nutzen.',
+  bkNoFile: 'Herunterladen ist hier gesperrt. Bitte „Text kopieren“ nutzen.', bkCopied: 'In die Zwischenablage kopiert. Auf dem anderen Gerät unten einfügen.',
+  bkCopyManual: 'Der Text steht unten markiert. Mit Strg+C kopieren.', bkBad: 'Das ist keine gültige Sandsturm-Sicherung.', bkDone: 'Übernommen: {0}.',
+}, {
+  tabStats: 'Statistics', tabBackup: 'Backup', stWeapons: 'Kills by weapon', stMaps: 'Maps', stReset: 'Reset statistics',
+  bkExport: 'Export', bkExportHint: 'Saves key bindings, crosshair, mouse, sound and game options plus your statistics to a file. Graphics settings stay separate on each device.',
+  bkSettings: 'Settings', bkStatsL: 'Statistics', bkFile: 'Save as file', bkCopy: 'Copy text', bkImport: 'Import',
+  bkImportHint: 'Open a file or paste the copied text below.', bkMode: 'Statistics on import', bkReplace: 'Replace', bkMerge: 'Add up',
+  bkOpen: 'Open file …', bkApply: 'Apply text',
+  stGames: 'Games', stWinRate: 'Win rate · {0} W / {1} L / {2} T', stRounds: 'Rounds won · {0} rounds', stTime: 'Time played',
+  stKills: 'Kills', stDeaths: 'Deaths', stKd: 'K/D ratio', stHs: 'Headshots (share of kills)',
+  stAcc: 'Accuracy · {0} shots', stAdr: 'Damage per round', stBomb: 'Bombs planted / defused', stBest: 'Most kills in one game',
+  stHe: 'HE grenade', stOther: 'Other', stNone: 'No data yet.', stMapLine: '{0} games · {1} wins', stSince: 'Recorded since {0}',
+  stResetQ: 'Really delete your statistics?',
+  bkNothing: 'Please select settings or statistics.', bkSaved: 'Downloading “{0}”. If nothing happens, use “Copy text”.',
+  bkNoFile: 'Downloads are blocked here. Please use “Copy text”.', bkCopied: 'Copied to the clipboard. Paste it below on the other device.',
+  bkCopyManual: 'The text is selected below. Press Ctrl+C to copy.', bkBad: 'This is not a valid Sandsturm backup.', bkDone: 'Applied: {0}.',
 });
 
 function bindSeg(id, key, num = false, onChange = null) {
@@ -116,11 +142,147 @@ function xhairUI() {
 $('xReset').addEventListener('click', () => { opts.xhair = { ...XHAIR_DEFAULT }; saveOpts(); xhairUI(); });
 xhairUI();
 
-function refreshTexts() { applyStatic(); renderBinds(); renderKeyHelp(); apiNote(); }
+function refreshTexts() { applyStatic(); renderBinds(); renderKeyHelp(); apiNote(); renderStats(); }
 $('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
 $('optSens').addEventListener('input', (e) => { opts.sens = +e.target.value; $('sensv').textContent = opts.sens.toFixed(2); });
 $('optVol').value = opts.volume;
 $('optVol').addEventListener('input', (e) => { opts.volume = +e.target.value; Sound.setVolume(opts.volume); Voice.setVolume(opts.volume); });
+
+// ---------- Statistik ----------
+Stats.load();
+const fmtN = (n) => Math.round(n).toLocaleString(lang() === 'en' ? 'en-US' : 'de-DE');
+const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) + ' %' : '–');
+function mapLabel(id) { const b = document.querySelector('#optMap [data-v="' + id + '"]'); return b ? b.textContent.replace(/\s*\(.*\)$/, '') : id; }
+function weaponLabel(id) { return id === 'he' ? t('stHe') : WEAPONS[id] ? WEAPONS[id].name : t('stOther'); }
+function renderStats() {
+  const d = Stats.data;
+  const kd = d.deaths > 0 ? (d.kills / d.deaths).toFixed(2) : d.kills > 0 ? d.kills.toFixed(2) : '–';
+  const h = Math.floor(d.playSec / 3600), m = Math.floor((d.playSec % 3600) / 60);
+  const tiles = [
+    [fmtN(d.games), t('stGames')], [pct(d.wins, d.games), t('stWinRate', fmtN(d.wins), fmtN(d.losses), fmtN(d.ties))],
+    [pct(d.roundsWon, d.rounds), t('stRounds', fmtN(d.rounds))], [h + ' h ' + m + ' min', t('stTime')],
+    [fmtN(d.kills), t('stKills')], [fmtN(d.deaths), t('stDeaths')], [kd, t('stKd')], [pct(d.headshots, d.kills), t('stHs')],
+    [pct(d.hits, d.shots), t('stAcc', fmtN(d.shots))], [d.rounds ? Math.round(d.damage / d.rounds) : '–', t('stAdr')],
+    [fmtN(d.plants) + ' / ' + fmtN(d.defuses), t('stBomb')], [fmtN(d.bestGame), t('stBest')],
+  ];
+  $('stGrid').innerHTML = tiles.map(([v, l]) => '<div class="s"><b>' + v + '</b><span>' + l + '</span></div>').join('');
+  const ws = Object.entries(d.weapons).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const top = ws.length ? ws[0][1] : 1;
+  $('stWeapons').innerHTML = ws.length ? ws.map(([id, n]) => '<div class="r"><span>' + esc(weaponLabel(id)) + '</span><b>' + fmtN(n) + '</b></div><div class="bar" style="width:' + Math.round((n / top) * 100) + '%"></div>').join('') : '<div class="hint">' + t('stNone') + '</div>';
+  const ms = Object.entries(d.maps).sort((a, b) => b[1].games - a[1].games);
+  $('stMaps').innerHTML = ms.length ? ms.map(([id, v]) => '<div class="r"><span>' + esc(mapLabel(id)) + '</span><i>' + t('stMapLine', fmtN(v.games), pct(v.wins, v.games)) + '</i></div>').join('') : '<div class="hint">' + t('stNone') + '</div>';
+  $('stSince').textContent = t('stSince', new Date(d.since).toLocaleDateString(lang() === 'en' ? 'en-US' : 'de-DE'));
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+$('stReset').addEventListener('click', () => {
+  if (!confirm(t('stResetQ'))) return;
+  Stats.reset(); renderStats();
+});
+document.querySelector('#tabs [data-tab="stats"]').addEventListener('click', renderStats);
+addEventListener('pagehide', () => Stats.save());
+document.addEventListener('visibilitychange', () => { if (document.hidden) Stats.save(); });
+
+// ---------- Sichern: Export / Import ----------
+// Geräteabhängige Grafikoptionen (gfx, res, api, full, fps) werden bewusst nicht übertragen.
+const PORTABLE = {
+  lang: ['de', 'en'], team: ['T', 'CT', 'auto'], size: [2, 3, 4, 5], difficulty: ['leicht', 'normal', 'schwer', 'gemischt'],
+  freeze: [3, 5, 10, 15, 20], raw: [0, 1], invert: [0, 1], voice: [0, 1], map: null,
+};
+function exportData() {
+  const out = { app: 'sandsturm', kind: 'backup', v: 1, created: new Date().toISOString() };
+  if ($('bkSet').checked) {
+    const s = {};
+    for (const k of Object.keys(PORTABLE)) if (opts[k] !== undefined) s[k] = opts[k];
+    s.sens = opts.sens; s.volume = opts.volume;
+    s.keys = { ...opts.keys }; s.xhair = xhairCfg(opts);
+    out.settings = s;
+  }
+  if ($('bkStats').checked) { Stats.save(); out.stats = Stats.data; }
+  return out;
+}
+function bkMsg(text, ok) { const el = $('bkMsg'); el.textContent = text; el.className = 'bkmsg ' + (ok ? 'ok' : 'err'); }
+function bkName() { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return 'sandsturm-' + d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + '.json'; }
+$('bkFile').addEventListener('click', () => {
+  const data = exportData();
+  if (!data.settings && !data.stats) { bkMsg(t('bkNothing'), false); return; }
+  const text = JSON.stringify(data, null, 2);
+  $('bkText').value = text;
+  try {
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = bkName();
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    bkMsg(t('bkSaved', bkName()), true);
+  } catch { bkMsg(t('bkNoFile'), false); }
+});
+$('bkCopy').addEventListener('click', async () => {
+  const data = exportData();
+  if (!data.settings && !data.stats) { bkMsg(t('bkNothing'), false); return; }
+  const text = JSON.stringify(data);
+  $('bkText').value = text;
+  try { await navigator.clipboard.writeText(text); bkMsg(t('bkCopied'), true); }
+  catch { $('bkText').select(); bkMsg(t('bkCopyManual'), true); }
+});
+let bkMode = 'replace';
+$('bkMode').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+  bkMode = b.dataset.v; $('bkMode').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+}));
+$('bkOpen').addEventListener('click', () => $('bkInput').click());
+$('bkInput').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  if (f.size > 1e6) { bkMsg(t('bkBad'), false); return; }
+  try { const text = await f.text(); $('bkText').value = text; importText(text); } catch { bkMsg(t('bkBad'), false); }
+});
+$('bkApply').addEventListener('click', () => importText($('bkText').value));
+
+function cleanSettings(s) {
+  const o = {};
+  if (!s || typeof s !== 'object') return o;
+  for (const [k, allowed] of Object.entries(PORTABLE)) {
+    if (s[k] === undefined) continue;
+    if (k === 'map') { if (document.querySelector('#optMap [data-v="' + CSS.escape(String(s.map)) + '"]')) o.map = String(s.map); continue; }
+    const v = allowed.find((x) => String(x) === String(s[k]));
+    if (v !== undefined) o[k] = v;
+  }
+  const clamp = (v, a, b) => (Number.isFinite(+v) ? Math.min(b, Math.max(a, +v)) : undefined);
+  if (clamp(s.sens, 0.3, 4) !== undefined) o.sens = clamp(s.sens, 0.3, 4);
+  if (clamp(s.volume, 0, 1) !== undefined) o.volume = clamp(s.volume, 0, 1);
+  if (s.keys && typeof s.keys === 'object') {
+    o.keys = {};
+    const known = new Set(ACTIONS.map(([a]) => a));
+    for (const [a, code] of Object.entries(s.keys)) if (known.has(a) && typeof code === 'string' && /^[A-Za-z0-9]{1,24}$/.test(code)) o.keys[a] = code;
+  }
+  if (s.xhair && typeof s.xhair === 'object') {
+    const x = {}, R = { len: [2, 16], thick: [1, 5], gap: [0, 14], alpha: [0.3, 1], dot: [0, 1], outline: [0, 1], dyn: [0, 1] };
+    for (const [k, [a, b]] of Object.entries(R)) { const v = clamp(s.xhair[k], a, b); if (v !== undefined) x[k] = v; }
+    if (typeof s.xhair.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.xhair.color)) x.color = s.xhair.color;
+    o.xhair = { ...XHAIR_DEFAULT, ...x };
+  }
+  return o;
+}
+function importText(text) {
+  let data;
+  try { data = JSON.parse(String(text || '').trim()); } catch { bkMsg(t('bkBad'), false); return; }
+  if (!data || data.app !== 'sandsturm' || (!data.settings && !data.stats)) { bkMsg(t('bkBad'), false); return; }
+  const done = [];
+  if (data.settings) {
+    const s = cleanSettings(data.settings);
+    if (Object.keys(s).length) { Object.assign(opts, s); saveOpts(); applyOptsToUI(); done.push(t('bkSettings')); }
+  }
+  if (data.stats) {
+    const st = sanitize(data.stats);
+    if (st) { Stats.replace(bkMode === 'merge' ? mergeStats(Stats.data, st) : st); renderStats(); done.push(t('bkStatsL')); }
+  }
+  if (done.length) bkMsg(t('bkDone', done.join(' + ')), true); else bkMsg(t('bkBad'), false);
+}
+function applyOptsToUI() {
+  const segs = { optMap: 'map', optTeam: 'team', optSize: 'size', optDiff: 'difficulty', optFreeze: 'freeze', optVoice: 'voice', optRaw: 'raw', optInvert: 'invert', optLang: 'lang' };
+  for (const [id, key] of Object.entries(segs)) $(id).querySelectorAll('button').forEach((b) => b.classList.toggle('on', String(opts[key]) === b.dataset.v));
+  $('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
+  $('optVol').value = opts.volume; Sound.setVolume(opts.volume); Voice.setVolume(opts.volume);
+  setLang(opts.lang); rebuildKeyMap(); xhairUI(); refreshTexts(); prebuild(opts.map);
+}
 
 let game = null;
 let last = 0;
@@ -228,7 +390,7 @@ document.addEventListener('fullscreenchange', () => { if (game) game.resize(); }
 $('againBtn').addEventListener('click', () => { enterFullscreen(); startGame(); });
 $('resumeBtn').addEventListener('click', () => { enterFullscreen(); requestLock(); });
 $('quitBtn').addEventListener('click', () => {
-  if (game) { game.dispose(); game.hud.show(false); game = null; }
+  if (game) { if (!game.over) Stats.add('playSec', Math.round((performance.now() - game.startedAt) / 1000)); Stats.save(); game.dispose(); game.hud.show(false); game = null; }
   $('pause').classList.add('hidden'); $('menu').classList.remove('hidden');
 });
 

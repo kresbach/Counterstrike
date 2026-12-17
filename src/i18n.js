@@ -6,7 +6,7 @@ let LANG = 'de';
 const DE = {};
 const EN = {
   // ---- Menü ----
-  sub: 'Tactical shooter · Six maps · Attackers vs. defenders with bots',
+  sub: 'Tactical shooter · Eight maps · Attackers vs. defenders with bots',
   tabGame: 'Game', tabGfx: 'Graphics', tabCtrl: 'Controls', tabXhair: 'Crosshair',
   lang: 'Language', map: 'Map', mapOase: 'Oasis (desert)', mapAltstadt: 'Old Town (Mediterranean)', mapBorgo: 'Borgo (Tuscany)',
   mapTempel: 'Temple (jungle)', mapWerft: 'Shipyard (harbour)', mapZitadelle: 'Citadel (desert fortress)', mapBergdorf: 'Mountain village (snow)', mapBahnhof: 'Railway station (city)',
