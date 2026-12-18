@@ -1286,7 +1286,7 @@ export class Game {
     this.specTarget = pool[this.specIdx];
   }
   // Zuschauer: Verfolgerkamera (Leertaste) statt Ego-Sicht
-  thirdPerson() { return !this.player.alive && this.specThird && !!this.specTarget && this.viewEntity() === this.specTarget; }
+  thirdPerson() { return !this.player.alive && !!this.specThird && !!this.specTarget && this.viewEntity() === this.specTarget; }
 
   locationName(p) {
     const cx = p.x / CELL, cz = p.z / CELL;
@@ -1416,7 +1416,7 @@ export class Game {
       const sh = d2 < 484;
       if (e.model.shadowOn !== sh) { e.model.shadowOn = sh; e.model.root.traverse((o) => { if (o.isMesh) o.castShadow = sh; }); }
       if (!far || (this.frameNo + e.id) % 2 === 0) e.model.update(e, far ? dt * 2 : dt, this.now);
-      e.model.root.visible = e !== v || this.thirdPerson();
+      e.model.root.visible = e !== v || !!this.thirdPerson();
     }
     this.frameNo = (this.frameNo || 0) + 1;
     const lightMoved = this.lights.follow(cam.position);
