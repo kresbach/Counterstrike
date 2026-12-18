@@ -671,7 +671,7 @@ export function createCharacter(team, seed = 0) {
       } else flash.visible = false;
     },
     updateDeath(ent, dt) {
-      this.deathT = Math.min(1, this.deathT + dt * 1.25);
+      this.deathT = Math.min(1, this.deathT + dt * (ent.deathHead ? 1.9 : 1.25));
       const t = this.deathT;
       const e1 = Math.min(1, t * 2.2), e2 = t * t * (3 - 2 * t);
       const dir = ent.deathDir || 1;
@@ -691,7 +691,7 @@ export function createCharacter(team, seed = 0) {
       }
       spine.rotation.set(-e2 * 0.2 * dir, 0, 0);
       chest.rotation.set(0, 0, 0);
-      head.rotation.set(-e2 * 0.5 * dir, (Math.sin(ent.id) * 0.6) * e2, 0);
+      head.rotation.set(-e2 * 0.5 * dir + (ent.deathHead ? Math.sin(Math.min(1, t * 3) * Math.PI) * 0.6 * dir : 0), (Math.sin(ent.id) * 0.6) * e2, 0);
     },
     dispose() {
       root.parent && root.parent.remove(root);

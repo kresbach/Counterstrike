@@ -303,7 +303,7 @@ export class Game {
       e.planting = 0; e.defusing = 0; e.blindUntil = 0; e.pendingThrow = null; e.reloadEnd = 0; e.zoom = 0; e.rezoomAt = 0;
       const s = sp[e.team].pop();
       e.pos.set(s.x + (Math.random() - 0.5) * 0.4, 0, s.z + (Math.random() - 0.5) * 0.4);
-      e.vel.set(0, 0, 0); e.onGround = true; e.crouchAmt = 0; e.onLadder = false; e.airDucked = false; e.stamina = 0; e.inWater = false;
+      e.vel.set(0, 0, 0); e.onGround = true; e.crouchAmt = 0; e.onLadder = false; e.airDucked = false; e.stamina = 0; e.inWater = false; e.deathVel = null; e.deathHead = false;
       e.yaw = e.team === 'T' ? 0 : Math.PI; e.pitch = 0; e.punchP = e.punchY = 0;
       e.cur = e.bestSlot(); e.switchEnd = 0;
       e.frozen = true;
@@ -766,7 +766,7 @@ export class Game {
     }
     if (v.isBot && v.brain) v.brain.onDamaged(att);
     if (v.hp > 0 && d >= 20) this.shout(v, 'hurt', 0.25);
-    if (v.hp <= 0) this.kill(v, att, def, group === 'head');
+    if (v.hp <= 0) { v._killDir = group !== 'none' ? dir : null; v._killPow = def.type === 'shotgun' ? 1.6 : def.type === 'sniper' ? 1.4 : def.type === 'knife' ? 0.6 : 1; this.kill(v, att, def, group === 'head'); }
   }
 
   kill(v, att, def, hs) {
@@ -775,6 +775,22 @@ export class Game {
     v.planting = 0; v.defusing = 0; v.zoom = 0;
     v.deathTime = this.now;
     v.deathDir = Math.random() < 0.5 ? 1 : -1;
+    v.deathHead = !!hs;
+    v.deathVel = null;
+    // Wucht des tödlichen Treffers: Kopfschüsse schleudern den Körper deutlich weiter nach hinten
+    const kd = v._killDir;
+    if (kd) {
+      const hl = Math.hypot(kd.x, kd.z) || 1;
+      const dx = kd.x / hl, dz = kd.z / hl;
+      const by = v.model && v.model.bodyYaw != null ? v.model.bodyYaw : v.yaw;
+      // Rücken des Modells zeigt nach (sin yaw, cos yaw): Sturz in Schussrichtung
+      v.deathDir = dx * Math.sin(by) + dz * Math.cos(by) >= 0 ? 1 : -1;
+      const pow = v._killPow || 1;
+      const sp = (hs ? 5.2 + Math.random() * 1.3 : 1.3 + Math.random() * 0.6) * pow;
+      v.deathVel = new THREE.Vector3(dx * sp, hs ? 2.4 + Math.random() * 0.8 : 0.3, dz * sp);
+      v.onGround = false;
+    }
+    v._killDir = null;
     if (att && att !== v) {
       if (att.team === v.team) { att.kills--; this.addMoney(att, MONEY.teamkill); }
       else { att.kills++; this.addMoney(att, def.reward ?? MONEY.kill); if (att === this.player) Stats.kill(def.id || (def.name === 'HE-Granate' ? 'he' : 'other'), hs); }

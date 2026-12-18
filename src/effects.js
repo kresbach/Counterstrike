@@ -42,7 +42,7 @@ export class Effects {
     for (let i = 0; i < 200; i++) { const m = new THREE.Mesh(dg, holeMat); m.visible = false; m.renderOrder = 1; scene.add(m); this.decals.push(m); }
     this.di = 0;
     this.bloods = [];
-    for (let i = 0; i < 64; i++) { const m = new THREE.Mesh(dg, bloodMat); m.visible = false; m.renderOrder = 1; scene.add(m); this.bloods.push(m); }
+    for (let i = 0; i < 96; i++) { const m = new THREE.Mesh(dg, bloodMat); m.visible = false; m.renderOrder = 1; scene.add(m); this.bloods.push(m); }
     this.bi = 0;
     this.scorchMat = new THREE.MeshBasicMaterial({ map: TX.scorchTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
     this.scorches = [];
@@ -131,25 +131,36 @@ export class Effects {
   }
 
   blood(x, y, z, dir, headshot) {
-    const n = headshot ? 12 : 7;
+    const n = headshot ? 34 : 7;
     for (let i = 0; i < n; i++) {
-      this.particle(x, y, z, dir.x * 2.5 + (Math.random() - 0.5) * 1.6, dir.y * 2 + Math.random() * 1.2, dir.z * 2.5 + (Math.random() - 0.5) * 1.6, 0x6a0606, 0.05 + Math.random() * 0.04, 0.45, 0.05, 9.8, 1, this.soft, 0.6);
+      const f = headshot ? 1.3 + Math.random() * 1.6 : 1;
+      const sp = headshot ? 2.6 : 1.6;
+      this.particle(x, y, z, dir.x * 2.5 * f + (Math.random() - 0.5) * sp, dir.y * 2 * f + Math.random() * (headshot ? 2.2 : 1.2), dir.z * 2.5 * f + (Math.random() - 0.5) * sp, i & 1 ? 0x6a0606 : 0x830b0b, (headshot ? 0.05 : 0.05) + Math.random() * (headshot ? 0.06 : 0.04), headshot ? 0.7 : 0.45, 0.05, 9.8, 1, this.soft, 0.6);
     }
-    for (let i = 0; i < 2; i++) this.particle(x, y, z, dir.x, dir.y * 0.5, dir.z, 0x7a0a0a, 0.18, 0.35, 0.8, 0, 0.6, this.smokeTex, 4);
+    // Blutnebel; beim Kopfschuss eine große Wolke nach hinten
+    const mist = headshot ? 5 : 2;
+    for (let i = 0; i < mist; i++) this.particle(x, y, z, dir.x * (headshot ? 1.8 : 1) + (Math.random() - 0.5) * 0.6, dir.y * 0.5 + (headshot ? Math.random() * 0.4 : 0), dir.z * (headshot ? 1.8 : 1) + (Math.random() - 0.5) * 0.6, 0x7a0a0a, headshot ? 0.28 : 0.18, headshot ? 0.6 : 0.35, headshot ? 1.4 : 0.8, 0, headshot ? 0.75 : 0.6, this.smokeTex, 4);
     // Blutspritzer an Wand / Boden dahinter
     _v.copy(dir).normalize();
     // Hauptspritzer in Schussrichtung, dazu bei Kopfschüssen ein paar gestreute Tropfen
-    const tries = headshot ? 3 : 1;
+    const tries = headshot ? 7 : 1;
     let any = false;
     for (let i = 0; i < tries; i++) {
-      const sx = _v.x + (i ? (Math.random() - 0.5) * 0.35 : 0), sy = _v.y + (i ? (Math.random() - 0.3) * 0.3 : 0), sz = _v.z + (i ? (Math.random() - 0.5) * 0.35 : 0);
-      const h = raycastWorld(x, y, z, sx, sy, sz, 4.2);
+      const sx = _v.x + (i ? (Math.random() - 0.5) * 0.6 : 0), sy = _v.y + (i ? (Math.random() - 0.45) * 0.5 : 0), sz = _v.z + (i ? (Math.random() - 0.5) * 0.6 : 0);
+      const h = raycastWorld(x, y, z, sx, sy, sz, headshot ? 5.5 : 4.2);
       if (!h) continue;
       any = true;
       const fall = Math.max(0.55, 1 - h.dist / 6);
-      this.placeBlood(h.x, h.y, h.z, h.nx, h.ny, h.nz, (headshot ? (i ? 0.45 : 1.05) : 0.75) * fall);
+      this.placeBlood(h.x, h.y, h.z, h.nx, h.ny, h.nz, (headshot ? (i ? 0.4 + Math.random() * 0.35 : 1.3) : 0.75) * fall);
     }
     if (!any && (y < 1.2 || Math.random() < 0.5)) this.placeBlood(x + dir.x * 0.6, 0.0, z + dir.z * 0.6, 0, 1, 0, 0.5);
+    // Kopfschuss: Tropfen auf dem Boden hinter dem Opfer
+    if (headshot) for (let i = 0; i < 3; i++) {
+      const d = 0.6 + Math.random() * 1.6;
+      const fx = x + dir.x * d + (Math.random() - 0.5) * 0.5, fz = z + dir.z * d + (Math.random() - 0.5) * 0.5;
+      const h = raycastWorld(fx, y, fz, 0, -1, 0, 4);
+      if (h && h.ny > 0.8) this.placeBlood(h.x, h.y, h.z, 0, 1, 0, 0.3 + Math.random() * 0.3);
+    }
   }
 
   placeBlood(x, y, z, nx, ny, nz, size) {

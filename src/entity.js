@@ -116,10 +116,35 @@ export class Entity {
   // ---------- Pro Frame ----------
   update(dt) {
     const now = this.game.now;
-    if (!this.alive) { this.vel.set(0, 0, 0); return; }
+    if (!this.alive) { this.vel.set(0, 0, 0); if (this.deathVel) this.updateCorpse(dt); return; }
     if (!this.hasSlot(this.cur)) this.select(this.bestSlot(), true);
     this.updateMovement(dt);
     this.updateWeapon(now, dt);
+  }
+
+  // Leiche nach dem Tod: wird vom Treffer weggeschleudert und rutscht aus
+  updateCorpse(dt) {
+    const v = this.deathVel;
+    const sp = Math.hypot(v.x, v.z);
+    if (sp < 0.05 && v.y === 0 && this.onGround) { this.deathVel = null; return; }
+    const sub = Math.max(1, Math.ceil(sp * dt / 0.15));
+    const h = dt / sub;
+    for (let i = 0; i < sub; i++) {
+      const nx = this.pos.x + v.x * h, nz = this.pos.z + v.z * h;
+      if (!this.blocked(nx, this.pos.z, this.pos.y)) this.pos.x = nx; else v.x *= -0.15;
+      if (!this.blocked(this.pos.x, nz, this.pos.y)) this.pos.z = nz; else v.z *= -0.15;
+    }
+    const g = this.groundH(this.pos.x, this.pos.z, this.pos.y);
+    if (!this.onGround || v.y > 0 || this.pos.y > g + 0.01) {
+      this.onGround = false;
+      v.y -= GRAVITY * dt;
+      this.pos.y += v.y * dt;
+      if (this.pos.y <= g) { this.pos.y = g; v.y = 0; this.onGround = true; }
+    }
+    if (this.onGround) {
+      const k = Math.max(0, 1 - dt * 5.5);
+      v.x *= k; v.z *= k;
+    }
   }
 
   // Zelle mit Decke (Schacht, Sturz) über den Füßen: Aufstehen dort nicht möglich
@@ -402,7 +427,8 @@ export class Entity {
     s += Math.min(this.spray, def.sprayCap) * def.sprayInacc * (def.auto && def.type !== 'shotgun' ? 0.45 : 1);
     if (this.cur === 'secondary' && this.secondary && this.secondary.silenced) s *= 0.85;
     if (this.cur === 'primary' && this.primary && this.primary.silenced) s *= 0.9;
-    return s;
+    // insgesamt präziser: Zufallsstreuung deutlich kleiner (Schrot bleibt breiter)
+    return s * (def.type === 'shotgun' ? 0.8 : 0.55);
   }
 
   updateWeapon(now, dt) {
