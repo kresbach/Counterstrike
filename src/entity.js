@@ -116,7 +116,15 @@ export class Entity {
   // ---------- Pro Frame ----------
   update(dt) {
     const now = this.game.now;
-    if (!this.alive) { this.vel.set(0, 0, 0); if (this.deathVel) this.updateCorpse(dt); return; }
+    if (!this.alive) {
+      this.vel.set(0, 0, 0);
+      // Leiche folgt dem Becken der Ragdoll (für Todeskamera und Abstände)
+      const m = this.model, kc = this.game.kc;
+      const pp = m && m.ragPelvis && !(kc && kc.playing) ? m.ragPelvis(this._rp || (this._rp = new THREE.Vector3())) : null;
+      if (pp) { this.pos.set(pp.x, Math.max(0, pp.y - 0.14), pp.z); this.deathVel = null; }
+      else if (this.deathVel) this.updateCorpse(dt);
+      return;
+    }
     if (!this.hasSlot(this.cur)) this.select(this.bestSlot(), true);
     this.updateMovement(dt);
     this.updateWeapon(now, dt);

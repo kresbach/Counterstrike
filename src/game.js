@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { CELL, ROUND, MONEY, BOT_NAMES, PLAYER_R, U, GRAVITY } from './config.js';
 import {
-  raycastWorld, lineOfSight, roofAt, ROOF_H, pointInSolid, SITES, siteAt, SPAWNS, inBuyZone, T_ROUTES, CT_HOLDS, cellH, heightAtWorld, loadMap, MAP, cellAt,
+  raycastWorld, lineOfSight, roofAt, walkable, findPath, W as MAP_W, H as MAP_H, ROOF_H, pointInSolid, SITES, siteAt, SPAWNS, inBuyZone, T_ROUTES, CT_HOLDS, cellH, heightAtWorld, loadMap, MAP, cellAt,
 } from './map.js';
 import { WEAPONS, EQUIP, newGun } from './weapons.js';
 import { Entity } from './entity.js';
@@ -23,9 +23,14 @@ import { HUD } from './hud.js';
 import { Sound } from './audio.js';
 import { Stats } from './stats.js';
 import { Props } from './props.js';
+import { KillCam, KC } from './killcam.js';
 
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 const HIT_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 };
+// Team-Deathmatch: Spieldauer, Wiedereinstieg, Schutz nach dem Erscheinen, Zeit für die Waffenwahl
+export const DM = { time: 600, respawn: 2.2, respawnPlayer: 4.8, protect: 1.6, pick: 12 };
+// Waffen der Bots im Deathmatch (Gewichtung über Wiederholung)
+const DM_BOT_GUNS = { T: ['ak47', 'ak47', 'ak47', 'galil', 'sg552', 'awp', 'mp5', 'p90', 'm3', 'deagle'], CT: ['m4a1', 'm4a1', 'm4a1', 'famas', 'aug', 'awp', 'mp5', 'p90', 'xm1014', 'deagle'] };
 
 export class Game {
   constructor(canvas, opts, gpuRenderer = null) {
@@ -110,6 +115,8 @@ export class Game {
     this.mouseDX = 0; this.mouseDY = 0;
     this.aimedEntity = null;
     this.paused = false; this.over = false;
+    this.dm = opts.mode === 'dm';
+    this.kc = new KillCam(this);
     this.setupTeams();
     // WebGPU: Nachbearbeitung erst nach dem Aufbau aller Figuren anlegen
     if (this.gpu && Q !== 'low') {
@@ -261,6 +268,110 @@ export class Game {
 
   start() {
     this.newRound();
+    if (this.dm) this.dmStart();
+  }
+
+  // ================= Team-Deathmatch =================
+  dmStart() {
+    this.dmSpots = this.findDmSpots();
+    this.bomb.state = 'none';
+    this.phaseEnd = this.now + 3; this.botsBought = true;
+    for (const e of this.entities) {
+      e.hasBomb = false; e.dmLoad = null; e.money = 0;
+      this.dmEquip(e);
+      if (e.isBot) e.brain.plan({ dm: true });
+    }
+    this.hud.center(t('dmTitle'), '#e8b04a', 2.5);
+    this.hud.notice(t('dmHelp', this.hud.buyKeyLabel()), 7);
+  }
+  // freie, erreichbare Bodenzellen (keine Ecken, kein Wasser) als Erscheinungspunkte
+  findDmSpots() {
+    const sp = SPAWNS.T[0];
+    const start = [Math.floor(sp.x / CELL), Math.floor(sp.z / CELL)];
+    const seen = new Uint8Array(MAP_W * MAP_H), q = [start];
+    seen[start[1] * MAP_W + start[0]] = 1;
+    const spots = [];
+    while (q.length) {
+      const [x, z] = q.pop();
+      let open = cellAt(x, z) === '.' && !roofAt(x, z);
+      for (let dz = -1; dz <= 1 && open; dz++) for (let dx = -1; dx <= 1; dx++) if (!walkable(x + dx, z + dz) || cellAt(x + dx, z + dz) === 'a') { open = false; break; }
+      if (open) spots.push({ x: (x + 0.5) * CELL, z: (z + 0.5) * CELL });
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, nz = z + dz;
+        if (nx < 0 || nz < 0 || nx >= MAP_W || nz >= MAP_H || seen[nz * MAP_W + nx]) continue;
+        if (!walkable(nx, nz) || cellH(nx, nz) > 0.6 || cellAt(nx, nz) === 'O') continue;
+        seen[nz * MAP_W + nx] = 1; q.push([nx, nz]);
+      }
+    }
+    return spots.length > 20 ? spots : [...SPAWNS.T, ...SPAWNS.CT].map((p) => ({ x: p.x, z: p.z }));
+  }
+  // möglichst weit weg von Gegnern und außer Sicht
+  dmSpawnPoint(e) {
+    const foes = this.entities.filter((o) => o.alive && o.team !== e.team && o !== e);
+    const mates = this.entities.filter((o) => o.alive && o.team === e.team && o !== e);
+    let best = null, bestScore = -Infinity;
+    const eyeP = new THREE.Vector3(), eyeQ = new THREE.Vector3();
+    for (let i = 0; i < 40; i++) {
+      const s = this.dmSpots[Math.floor(Math.random() * this.dmSpots.length)];
+      let minF = 99, seen = false;
+      for (const f of foes) {
+        const d = Math.hypot(f.pos.x - s.x, f.pos.z - s.z);
+        minF = Math.min(minF, d);
+        if (d < 45 && !seen && lineOfSight(f.eye(eyeP), eyeQ.set(s.x, 1.6, s.z))) seen = true;
+      }
+      let crowd = 0;
+      for (const m of mates) if (Math.hypot(m.pos.x - s.x, m.pos.z - s.z) < 1.5) crowd = 1;
+      // nicht zu weit vom Geschehen: bevorzugt 16–40 m zum nächsten Gegner
+      const score = Math.min(minF, 40) - (minF > 40 ? (minF - 40) * 0.3 : 0) - (seen ? 60 : 0) - crowd * 30 + Math.random() * 4;
+      if (score > bestScore) { bestScore = score; best = s; }
+    }
+    return best || this.dmSpots[0];
+  }
+  // Ausrüstung beim Erscheinen: zuletzt gewählte Waffen, volle Weste mit Helm
+  dmEquip(e) {
+    e.resetLoadout();
+    if (e.isBot || !e.dmLoad) {
+      const list = DM_BOT_GUNS[e.team];
+      let p = e.isBot ? list[Math.floor(Math.random() * list.length)] : (e.team === 'T' ? 'ak47' : 'm4a1');
+      let sec = e.team === 'T' ? 'glock' : 'usp';
+      if (p === 'deagle') { sec = 'deagle'; p = e.team === 'T' ? 'ak47' : 'm4a1'; }
+      e.dmLoad = { primary: p, secondary: sec };
+    }
+    if (e.dmLoad.secondary) e.giveGun(e.dmLoad.secondary);
+    if (e.dmLoad.primary) e.giveGun(e.dmLoad.primary);
+    e.armor = 100; e.helmet = true;
+    e.nades.he = 1;
+    e.cur = e.bestSlot();
+  }
+  dmRespawn(e) {
+    const s = this.dmSpawnPoint(e);
+    if (e.alive) return;
+    e.alive = true; e.hp = 100;
+    e.planting = 0; e.defusing = 0; e.blindUntil = 0; e.pendingThrow = null; e.reloadEnd = 0; e.zoom = 0; e.rezoomAt = 0;
+    e.pos.set(s.x + (Math.random() - 0.5) * 0.4, 0, s.z + (Math.random() - 0.5) * 0.4);
+    e.vel.set(0, 0, 0); e.onGround = true; e.crouchAmt = 0; e.onLadder = false; e.airDucked = false; e.stamina = 0; e.inWater = false; e.deathVel = null; e.deathHead = false;
+    // Blick zur Kartenmitte
+    e.yaw = Math.atan2(-(MAP_W * CELL / 2 - e.pos.x), -(MAP_H * CELL / 2 - e.pos.z)); e.pitch = 0; e.punchP = e.punchY = 0;
+    e.frozen = false; e.respawnAt = 0;
+    e.spawnAt = this.now; e.protectUntil = this.now + DM.protect;
+    this.dmEquip(e);
+    e.select(e.bestSlot(), true); e.switchEnd = 0;
+    e.model.root.visible = true; e.model.deathT = 0; e.model.clearHits();
+    if (e.model.resetRagdoll) e.model.resetRagdoll();
+    e.input.fire = e.input.alt = e.input.use = false;
+    if (e.isBot) e.brain.plan({ dm: true });
+    if (e === this.player) {
+      this.kc.stop();
+      this.hud.closeBuy(false);
+      this.onPlayerWeaponChanged();
+      this.hud.notice(t('dmPick', this.hud.buyKeyLabel()), 3);
+    }
+  }
+  dmUpdate() {
+    const now = this.now;
+    for (const e of this.entities) if (!e.alive && e.respawnAt && now >= e.respawnAt) this.dmRespawn(e);
+    // liegengebliebene Waffen begrenzen
+    while (this.drops.length > 14) { const d = this.drops.shift(); this.scene.remove(d.mesh); }
   }
 
   // kurzer Ruf einer Figur, hörbar für den Spieler in der Nähe (Gegner und Kameraden)
@@ -286,6 +397,7 @@ export class Game {
 
   // ================= Runden =================
   newRound() {
+    this.kc.stop();
     this.effects.clear();
     this.props.reset(); this.shadowBump++;
     for (const d of this.drops) this.scene.remove(d.mesh);
@@ -311,7 +423,7 @@ export class Game {
       e.input.fire = e.input.alt = e.input.use = false;
     }
     // Bombe an einen zufälligen Terroristen
-    const ts = this.entities.filter((e) => e.team === 'T');
+    const ts = this.dm ? [] : this.entities.filter((e) => e.team === 'T');
     if (ts.length) { const c = ts[Math.floor(Math.random() * ts.length)]; c.hasBomb = true; this.bomb.state = 'carried'; }
     this.phase = 'freeze'; this.phaseEnd = this.now + ROUND.freeze;
     this.roundStart = this.now;
@@ -319,7 +431,7 @@ export class Game {
     for (const e of this.entities) if (e.isBot) setTimeout(() => {}, 0);
     this.botsBought = false;
     this.hud.center(`Runde ${this.roundNum}`, '#e8b04a', 2.5);
-    if (this.player.hasBomb) this.hud.notice('Du trägst die Bombe! Lege sie auf Platz A oder B (E halten).', 5);
+    if (this.player.hasBomb && !this.dm) this.hud.notice('Du trägst die Bombe! Lege sie auf Platz A oder B (E halten).', 5);
     this.player.select(this.player.bestSlot(), true);
     this.hud.closeBuy(false);
   }
@@ -424,7 +536,7 @@ export class Game {
     const won = this.score[p] > this.score[p === 'T' ? 'CT' : 'T'];
     const tie = this.score.T === this.score.CT;
     Stats.game(this.mapId || 'oase', tie ? 'tie' : won ? 'win' : 'loss', this.player.kills, (performance.now() - this.startedAt) / 1000);
-    this.onGameOver && this.onGameOver(tie ? 'Unentschieden' : won ? 'Sieg!' : 'Niederlage', `Endstand ${this.score.T} : ${this.score.CT} (T : CT) · Deine Bilanz: ${this.player.kills} Kills, ${this.player.deaths} Tode`);
+    this.onGameOver && this.onGameOver(tie ? 'Unentschieden' : won ? 'Sieg!' : 'Niederlage', this.dm ? t('dmResult', this.score.T, this.score.CT, this.player.kills, this.player.deaths) : `Endstand ${this.score.T} : ${this.score.CT} (T : CT) · Deine Bilanz: ${this.player.kills} Kills, ${this.player.deaths} Tode`);
   }
 
   addMoney(e, v) {
@@ -434,6 +546,7 @@ export class Game {
   }
 
   checkElimination() {
+    if (this.dm) return;
     if (this.phase !== 'live' && this.phase !== 'freeze') return;
     const aliveT = this.entities.some((e) => e.team === 'T' && e.alive);
     const aliveCT = this.entities.some((e) => e.team === 'CT' && e.alive);
@@ -443,10 +556,12 @@ export class Game {
 
   // ================= Kaufen =================
   canBuy(e) {
+    if (this.dm) return e.alive && this.phase !== 'over' && (this.phase === 'freeze' || this.now - (e.spawnAt || 0) < DM.pick);
     return e.alive && (this.phase === 'freeze' || (this.phase === 'live' && this.now - this.phaseEnd + ROUND.time < ROUND.buy)) && inBuyZone(e.team, e.pos.x, e.pos.z);
   }
   buyReason() {
     if (!this.player.alive) return 'Du bist tot.';
+    if (this.dm) return 'Waffenwahl nur kurz nach dem Erscheinen.';
     if (!inBuyZone(this.player.team, this.player.pos.x, this.player.pos.z)) return 'Du bist nicht in der Kaufzone.';
     return 'Die Kaufzeit ist abgelaufen.';
   }
@@ -454,7 +569,8 @@ export class Game {
     const info = WEAPONS[id] || EQUIP[id];
     if (!info) return 'Unbekannt';
     if (info.team && info.team !== e.team) return 'Nicht für dein Team';
-    if (e.money < info.price) return 'Nicht genug Geld';
+    if (this.dm && (id === 'kit' || id === 'vest' || id === 'vesthelm')) return 'Im Deathmatch immer dabei';
+    if (!this.dm && e.money < info.price) return 'Nicht genug Geld';
     if (id === 'vest' && e.armor >= 100) return 'Bereits volle Weste';
     if (id === 'vesthelm' && e.armor >= 100 && e.helmet) return 'Bereits vorhanden';
     if (id === 'kit' && e.hasKit) return 'Bereits vorhanden';
@@ -465,6 +581,12 @@ export class Game {
   }
   buy(e, id) {
     if (!this.canBuy(e)) { if (e === this.player) { this.hud.notice(this.buyReason()); Sound.denied(); } return false; }
+    if (this.dm && (id === 'ammo1' || id === 'ammo2')) {
+      const gun = id === 'ammo1' ? e.primary : e.secondary;
+      if (!gun || gun.reserve >= gun.def.reserve) { if (e === this.player) Sound.denied(); return false; }
+      gun.reserve = gun.def.reserve; if (e === this.player) Sound.buy();
+      return true;
+    }
     if (id === 'ammo1' || id === 'ammo2') {
       const gun = id === 'ammo1' ? e.primary : e.secondary;
       if (!gun || gun.reserve >= gun.def.reserve) { if (e === this.player) Sound.denied(); return false; }
@@ -480,15 +602,17 @@ export class Game {
     const ok = this.canBuyItem(e, id);
     if (ok !== true) { if (e === this.player) { this.hud.notice(ok + '.'); Sound.denied(); } return false; }
     const info = WEAPONS[id] || EQUIP[id];
-    this.addMoney(e, -info.price);
+    if (!this.dm) this.addMoney(e, -info.price);
     if (id === 'vest') e.armor = 100;
     else if (id === 'vesthelm') { e.armor = 100; e.helmet = true; }
     else if (id === 'kit') e.hasKit = true;
     else if (info.type === 'grenade') { e.nades[id]++; if (e === this.player && !this.hud.buyOpen) e.select(id); }
     else {
       const old = info.slot === 'primary' ? e.primary : e.secondary;
-      if (old) this.dropGun(e, old, true);
+      if (old && !this.dm) this.dropGun(e, old, true);
       e.giveGun(id);
+      // Deathmatch: Wahl für das nächste Erscheinen merken
+      if (this.dm) { e.dmLoad = e.dmLoad || {}; e.dmLoad[info.slot] = id; }
     }
     if (e === this.player) { Sound.buy(); this.onPlayerWeaponChanged(); }
     return true;
@@ -649,7 +773,7 @@ export class Game {
       const showTracer = shooter.isBot ? Math.random() < 0.85 : first && Math.random() < 0.75;
       if (best) {
         const hitPos = o.clone().addScaledVector(dir, bt);
-        if (showTracer) this.effects.tracer(muzzle, hitPos);
+        if (showTracer) { this.effects.tracer(muzzle, hitPos); if (iter === 0) this.kc.tracer(muzzle, hitPos); }
         const dist = travelled + bt;
         const dmgF = damage * Math.pow(def.range, dist / (500 * U));
         this._wallbang = wallHit;
@@ -659,9 +783,9 @@ export class Game {
         if (pens > 0 && (def.type === 'sniper' || def.penetrate > 1)) { o = hitPos.addScaledVector(dir, 0.6); remaining -= bt + 0.6; travelled += bt + 0.6; damage *= 0.5; pens--; continue; }
         return;
       }
-      if (!wh) { if (showTracer) this.effects.tracer(muzzle, o.clone().addScaledVector(dir, 80)); return; }
+      if (!wh) { if (showTracer) { const far = o.clone().addScaledVector(dir, 80); this.effects.tracer(muzzle, far); if (iter === 0) this.kc.tracer(muzzle, far); } return; }
       const hp = new THREE.Vector3(wh.x, wh.y, wh.z);
-      if (showTracer) this.effects.tracer(muzzle, hp);
+      if (showTracer) { this.effects.tracer(muzzle, hp); if (iter === 0) this.kc.tracer(muzzle, hp); }
       // Zerbrechliches: Glas lässt die Kugel ungebremst durch, Kisten und Gitter nehmen Schaden
       if (wh.cell === 'G' || wh.cell === 'x' || wh.cell === 'E') {
         const broke = this.props.hit(wh, damage, dir);
@@ -723,6 +847,7 @@ export class Game {
   }
 
   damage(v, amount, att, def, group, dir, hitPos) {
+    if (this.dm && this.now < (v.protectUntil || 0) && att && att !== v) return;
     const hpBefore = v.hp;
     if (!v.alive) return;
     if (att && att !== v && att.team === v.team) {
@@ -745,6 +870,7 @@ export class Game {
     if (group !== 'none') { v.vel.x *= 0.5; v.vel.z *= 0.5; }
     if (hitPos && group !== 'none') {
       this.effects.blood(hitPos.x, hitPos.y, hitPos.z, dir, group === 'head');
+      this.kc.blood(hitPos, dir, group === 'head');
       if (v.model) v.model.hit(hitPos);
       if (this.isNear(hitPos, 30) || att === this.player) Sound.hit(att === this.player ? null : hitPos, group === 'head', v.helmet);
     }
@@ -795,6 +921,10 @@ export class Game {
       if (att.team === v.team) { att.kills--; this.addMoney(att, MONEY.teamkill); }
       else { att.kills++; this.addMoney(att, def.reward ?? MONEY.kill); if (att === this.player) Stats.kill(def.id || (def.name === 'HE-Granate' ? 'he' : 'other'), hs); }
     }
+    if (this.dm) {
+      if (att && att !== v && att.team !== v.team) this.score[att.team]++;
+      v.respawnAt = this.now + (v === this.player ? DM.respawnPlayer : DM.respawn + Math.random());
+    }
     this.hud.kill(att, v, def, hs, this._wallbang);
     if (att && att !== v && att.team !== v.team) this.shout(att, 'kill', 0.3);
     // Waffen fallen lassen
@@ -805,6 +935,10 @@ export class Game {
     if (v === this.player) {
       Stats.add('deaths');
       this.specTarget = null; this.deathCamUntil = this.now + 2.2;
+      if (att && att !== v && this.opts.killcam !== 0 && this.kc.start(v, att)) {
+        this.deathCamUntil = this.now + KC.delay;
+        if (this.dm) v.respawnAt = Math.max(v.respawnAt || 0, this.kc.endsAt + 0.25);
+      }
       this.killer = att;
       this.hud.closeBuy(false);
       this.hud.center(att && att !== v ? `Getötet von ${att.name} (${def.name}${hs ? ', Kopfschuss' : ''})` : 'Du bist gestorben', '#ff6a4a', 3);
@@ -1142,6 +1276,8 @@ export class Game {
   }
 
   onShot(e, def, silenced) {
+    if (e.protectUntil) e.protectUntil = 0;
+    this.kc.shot(e, e.eye(new THREE.Vector3()), def, silenced);
     if (e === this.player) Stats.shot();
     if (e === this.player) this.viewmodel.fire();
     else if (this.isNear(e.pos, 60)) {
@@ -1273,6 +1409,8 @@ export class Game {
   // ================= Hauptschleife =================
   viewEntity() {
     if (this.player.alive) return this.player;
+    const kv = this.kc.view();
+    if (kv) return kv;
     if (this.now < (this.deathCamUntil || 0)) return null;
     if (!this.specTarget || !this.specTarget.alive) this.nextSpec();
     return this.specTarget;
@@ -1310,10 +1448,14 @@ export class Game {
       }
     }
     if (this.phase === 'freeze' && now >= this.phaseEnd) {
-      this.phase = 'live'; this.phaseEnd = now + ROUND.time;
+      this.phase = 'live'; this.phaseEnd = now + (this.dm ? DM.time : ROUND.time);
+      if (this.dm) for (const e of this.entities) { e.spawnAt = now; e.protectUntil = 0; }
       for (const e of this.entities) e.frozen = false;
       Sound.radio();
       this.hud.center('Los, los, los!', '#8fdc6e', 1.5);
+    } else if (this.dm && this.phase === 'live') {
+      if (now >= this.phaseEnd) { this.gameOver(); return; }
+      this.dmUpdate();
     } else if (this.phase === 'live' && this.bomb.state !== 'planted' && now >= this.phaseEnd) {
       this.endRound('CT', 'time');
     } else if (this.phase === 'end' && now >= this.phaseEnd) {
@@ -1350,7 +1492,18 @@ export class Game {
       }
       if (this.aimedEntity && this.aimedEntity.team !== p.team && this.smokeBlocks(eye, this.aimedEntity.eye(new THREE.Vector3()))) this.aimedEntity = null;
     }
+    this.kc.record(dt);
     this.hudDt = (this.hudDt || 0) + dt;
+  }
+  skipKillcam() {
+    if (!this.kc.active) return false;
+    this.kc.stop();
+    return true;
+  }
+  onKillcamEnd() {
+    const p = this.player;
+    if (this.dm && !p.alive && p.respawnAt) p.respawnAt = Math.min(p.respawnAt, this.now + 0.3);
+    this.deathCamUntil = 0;
   }
 
   resolveCollisions() {
@@ -1371,7 +1524,9 @@ export class Game {
   }
 
   render(dt) {
+    this.kc.update();
     const v = this.viewEntity();
+    const vr = v && v.real ? v.real : v;
     const cam = this.camera;
     let fov = this.baseFov;
     if (v) {
@@ -1405,18 +1560,20 @@ export class Game {
       cam.rotation.y += (Math.random() - 0.5) * 0.03 * this.camShake;
     }
     if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
-    for (const e of this.entities) {
+    for (const e0 of this.entities) {
+      // Killcam: Figuren aus der Aufzeichnung darstellen
+      const e = this.kc.proxy(e0);
       const gid = e.alive ? e.curId() : null;
       const gun = e.curGun();
-      e.model.setWeapon(gid, gun && gun.silenced);
+      e0.model.setWeapon(gid, gun && gun.silenced);
       // weit entfernte Figuren seltener animieren
       const d2 = e.pos.distanceToSquared(cam.position);
       const far = d2 > 3600;
       // Schatten nur für nahe Figuren (spart je Figur ~50 Draw-Calls im Schattendurchgang)
       const sh = d2 < 484;
-      if (e.model.shadowOn !== sh) { e.model.shadowOn = sh; e.model.root.traverse((o) => { if (o.isMesh) o.castShadow = sh; }); }
-      if (!far || (this.frameNo + e.id) % 2 === 0) e.model.update(e, far ? dt * 2 : dt, this.now);
-      e.model.root.visible = e !== v || !!this.thirdPerson();
+      if (e0.model.shadowOn !== sh) { e0.model.shadowOn = sh; e0.model.root.traverse((o) => { if (o.isMesh) o.castShadow = sh; }); }
+      if (!far || (this.frameNo + e0.id) % 2 === 0) e0.model.update(e, far ? dt * 2 : dt, this.now);
+      e0.model.root.visible = e0 !== vr || !!this.thirdPerson();
     }
     this.frameNo = (this.frameNo || 0) + 1;
     const lightMoved = this.lights.follow(cam.position);

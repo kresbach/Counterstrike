@@ -17,7 +17,7 @@ export class HUD {
     this.g = game;
     this.el = {};
     for (const id of ['hud', 'hpv', 'armv', 'armicon', 'timer', 'money', 'mdelta', 'wname', 'mag', 'res', 'scoreT', 'scoreCT', 'aliveT', 'aliveCT', 'round',
-      'killfeed', 'radio', 'center', 'notice', 'targetname', 'progress', 'progresslabel', 'bombicon', 'buyicon', 'scope', 'blind', 'hurt', 'hitdir', 'spec',
+      'killfeed', 'radio', 'center', 'notice', 'targetname', 'progress', 'progresslabel', 'bombicon', 'buyicon', 'scope', 'blind', 'hurt', 'hitdir', 'spec', 'kclabel',
       'buy', 'board', 'radar', 'radarlabel', 'cross']) this.el[id] = $(id);
     this.centerUntil = 0; this.noticeUntil = 0; this.moneyDeltaUntil = 0;
     this.buyOpen = false; this.buyCat = -1;
@@ -122,7 +122,8 @@ export class HUD {
     this.txt(this.el.scoreT, g.score.T); this.txt(this.el.scoreCT, g.score.CT);
     this.txt(this.el.aliveT, g.entities.filter((e) => e.team === 'T' && e.alive).length + ' ♟');
     this.txt(this.el.aliveCT, '♟ ' + g.entities.filter((e) => e.team === 'CT' && e.alive).length);
-    this.txt(this.el.round, tr('round', g.roundNum));
+    this.txt(this.el.round, g.dm ? tr('dmRound') : tr('round', g.roundNum));
+    if (g.dm !== this._dmMoney) { this._dmMoney = g.dm; this.el.money.style.display = g.dm ? 'none' : ''; }
     if (now > this.centerUntil) this.txt(this.el.center, '');
     if (now > this.noticeUntil) this.txt(this.el.notice, '');
     for (const f of this.feed) if (now > f.t) f.d.remove();
@@ -167,7 +168,12 @@ export class HUD {
     this.txt(this.el.progresslabel, tl(label));
     if (prog !== null) this.el.progress.firstChild.style.width = Math.min(100, prog * 100) + '%';
     // Zuschauer
-    if (!p.alive) {
+    const kcOn = g.kc.playing;
+    if (kcOn !== this._kcOn) { this._kcOn = kcOn; this.el.hud.classList.toggle('kc', kcOn); this.el.kclabel.classList.toggle('hidden', !kcOn); }
+    if (kcOn) this.el.kclabel.innerHTML = `${tr('kcTitle')} · ${g.kc.active.killer.name}<small>${tr('kcSkip')}</small>`;
+    if (!p.alive && g.dm && p.respawnAt) {
+      this.txt(this.el.spec, tr('dmRespawn', Math.max(0, Math.ceil(p.respawnAt - now))));
+    } else if (!p.alive) {
       const tgt = g.specTarget;
       this.txt(this.el.spec, tgt ? tr('spec', tgt.name, Math.ceil(tgt.hp), tl(tgt.curDef().name), tl(g.specThird ? 'Ego-Sicht' : 'Verfolgerkamera')) : tl('Du bist tot – warte auf die nächste Runde'));
     } else this.txt(this.el.spec, '');
@@ -245,19 +251,19 @@ export class HUD {
   renderBuy() {
     const p = this.g.player, el = this.el.buy;
     const cats = BUY_MENU.map((c, i) => `<div class="row ${i === this.buyCat ? 'sel' : ''}" data-cat="${i}"><span><span class="key">${i + 1}</span>${tl(c.name)}</span></div>`).join('');
-    let items = `<h2>${tr('buyChoose')}</h2><div class="stats">${tr('buyInfo')}</div>`;
+    let items = `<h2>${tr('buyChoose')}</h2><div class="stats">${tr(this.g.dm ? 'dmBuyInfo' : 'buyInfo')}</div>`;
     if (this.buyCat >= 0) {
       const cat = BUY_MENU[this.buyCat];
       items = `<h2>${tl(cat.name)}</h2>` + cat.items.map((id, i) => {
         const info = itemInfo(id);
         const ok = this.g.canBuyItem(p, id);
         const teamTag = info.team ? ` <span style="opacity:.6;font-size:12px">(${tr(info.team === 'T' ? 'onlyT' : 'onlyCT')})</span>` : '';
-        return `<div class="row ${ok === true ? '' : 'off'}" data-item="${id}" title="${ok === true ? '' : tl(ok)}"><span><span class="key">${(i + 1) % 10}</span>${tl(info.name)}${teamTag}</span><span class="price">$${info.price}</span></div>`;
+        return `<div class="row ${ok === true ? '' : 'off'}" data-item="${id}" title="${ok === true ? '' : tl(ok)}"><span><span class="key">${(i + 1) % 10}</span>${tl(info.name)}${teamTag}</span><span class="price">${this.g.dm ? '' : '$' + info.price}</span></div>`;
       }).join('');
       const first = WEAPONS[cat.items[0]];
       if (first && first.dmg) items += `<div class="stats">${tr('buyStats')}</div>`;
     }
-    el.innerHTML = `<div class="cats"><h2>${tr('buyTitle', p.money)}</h2>${cats}<div class="foot">${tr('buyFoot', this.buyKeyLabel())}</div></div><div class="items">${items}</div>`;
+    el.innerHTML = `<div class="cats"><h2>${this.g.dm ? tr('dmBuyTitle') : tr('buyTitle', p.money)}</h2>${cats}<div class="foot">${tr('buyFoot', this.buyKeyLabel())}</div></div><div class="items">${items}</div>`;
     el.querySelectorAll('[data-cat]').forEach((r) => r.addEventListener('click', () => { this.buyKey(+r.dataset.cat + 1); }));
     el.querySelectorAll('[data-item]').forEach((r) => r.addEventListener('click', () => {
       if (this.g.buy(p, r.dataset.item)) this.closeBuy(); else this.renderBuy();
@@ -271,10 +277,10 @@ export class HUD {
     const g = this.g;
     const tbl = (team) => {
       const list = g.entities.filter((e) => e.team === team).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-      const rows = list.map((e) => `<tr class="${e.alive ? '' : 'dead'} ${e === g.player ? 'me' : ''}"><td>${e.name}${e.skill ? ` <span class="lvl lvl-${e.skill.key}">${tl(e.skill.label)}</span>` : ''}${e.hasBomb && g.player.team === 'T' ? ' 💣' : ''}</td><td>${e.alive ? '' : tl('TOT')}</td><td>${e.kills}</td><td>${e.deaths}</td><td>${team === g.player.team ? '$' + e.money : ''}</td></tr>`).join('');
+      const rows = list.map((e) => `<tr class="${e.alive ? '' : 'dead'} ${e === g.player ? 'me' : ''}"><td>${e.name}${e.skill ? ` <span class="lvl lvl-${e.skill.key}">${tl(e.skill.label)}</span>` : ''}${e.hasBomb && g.player.team === 'T' ? ' 💣' : ''}</td><td>${e.alive ? '' : tl('TOT')}</td><td>${e.kills}</td><td>${e.deaths}</td><td>${team === g.player.team && !g.dm ? '$' + e.money : ''}</td></tr>`).join('');
       return `<h3 class="${team === 'T' ? 'tc' : 'ctc'}">${tr(team === 'T' ? 'teamT' : 'teamCTlong')} – ${g.score[team]}</h3><table><tr><th>${tr('colName')}</th><th></th><th>${tr('colKills')}</th><th>${tr('colDeaths')}</th><th>${tr('colMoney')}</th></tr>${rows}</table>`;
     };
-    this.el.board.innerHTML = tbl('T') + tbl('CT') + `<div style="opacity:.6;font-size:12px">${tr('boardFoot', g.roundNum, ROUND.winRounds, ROUND.halftime)}</div>`;
+    this.el.board.innerHTML = tbl('T') + tbl('CT') + `<div style="opacity:.6;font-size:12px">${g.dm ? tr('dmBoardFoot') : tr('boardFoot', g.roundNum, ROUND.winRounds, ROUND.halftime)}</div>`;
   }
 }
 

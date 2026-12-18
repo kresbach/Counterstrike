@@ -7,6 +7,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import * as TX from './textures.js';
 import { buildGun } from './guns.js';
 import { WEAPONS } from './weapons.js';
+import { Ragdoll } from './ragdoll.js';
 
 // ---------------- Materialien ----------------
 const mcache = new Map();
@@ -584,6 +585,7 @@ export function createCharacter(team, seed = 0) {
       const sm = Math.min(1, dt * 6);
       this.pv.ax += (ax - this.pv.ax) * sm; this.pv.az += (az - this.pv.az) * sm;
       this.deathT = 0;
+      if (this.rag) { this.rag = null; pelvis.quaternion.identity(); pelvis.position.set(0, 0.98, 0); root.quaternion.identity(); }
       body.rotation.set(0, 0, 0); body.position.set(0, 0, 0);
       gunHolder.visible = true;
       const c = ent.crouchAmt;
@@ -670,29 +672,31 @@ export function createCharacter(team, seed = 0) {
         flash.material.rotation = Math.random() * 6;
       } else flash.visible = false;
     },
+    // Sterben: Ragdoll aus der letzten Pose, angestoßen von der Wucht des tödlichen Treffers
     updateDeath(ent, dt) {
-      this.deathT = Math.min(1, this.deathT + dt * (ent.deathHead ? 1.9 : 1.25));
-      const t = this.deathT;
-      const e1 = Math.min(1, t * 2.2), e2 = t * t * (3 - 2 * t);
-      const dir = ent.deathDir || 1;
       gunHolder.visible = false;
       flash.visible = false;
-      pelvis.position.y = 0.98 - e1 * 0.55 + e2 * 0.0;
-      body.rotation.set(dir * e2 * (Math.PI / 2 - 0.05), 0, (dir > 0 ? 0.2 : -0.2) * e2);
-      body.position.y = e2 * 0.12;
-      for (const side of [-1, 1]) {
-        const L = legs[side];
-        L.thigh.quaternion.setFromEuler(new THREE.Euler(-e1 * (dir > 0 ? 0.9 : 0.3) * (side > 0 ? 1 : 0.6), 0, side * 0.15 * e2));
-        L.shin.quaternion.setFromEuler(new THREE.Euler(e1 * (dir > 0 ? 1.4 : 0.5) * (side > 0 ? 1 : 0.7), 0, 0));
-        L.foot.quaternion.identity();
-        const A = arms[side];
-        A.upper.quaternion.setFromEuler(new THREE.Euler(-0.3 - e2 * 1.2 * dir, 0, side * (0.4 + e2 * 0.9)));
-        A.lower.quaternion.setFromEuler(new THREE.Euler(-0.3 - e2 * 0.5, 0, 0));
+      if (!this.rag || this.deathT === 0) {
+        if (!this.ragdoll) this.ragdoll = new Ragdoll({ root, body, pelvis, spine, chest, head, legs, arms });
+        root.updateMatrixWorld(true);
+        const v = ent.deathVel ? ent.deathVel.clone() : new THREE.Vector3();
+        // ohne Trefferwucht: leicht in Fallrichtung kippen
+        const dir = ent.deathDir || 1;
+        const by = this.bodyYaw ?? ent.yaw;
+        v.x += Math.sin(by) * dir * 0.9; v.z += Math.cos(by) * dir * 0.9;
+        if (ent.vel) { v.x += ent.vel.x * 0.5; v.z += ent.vel.z * 0.5; }
+        this.ragdoll.start(v, !!ent.deathHead, dir);
+        this.rag = true;
+        this.deathT = 0.0001;
       }
-      spine.rotation.set(-e2 * 0.2 * dir, 0, 0);
-      chest.rotation.set(0, 0, 0);
-      head.rotation.set(-e2 * 0.5 * dir + (ent.deathHead ? Math.sin(Math.min(1, t * 3) * Math.PI) * 0.6 * dir : 0), (Math.sin(ent.id) * 0.6) * e2, 0);
+      this.deathT = Math.min(1, this.deathT + dt * 1.25);
+      this.ragdoll.step(dt);
+      this.ragdoll.pose();
     },
+    ragPelvis(out) { return this.rag && this.ragdoll ? this.ragdoll.pelvisPos(out) : null; },
+    saveRag() { return this.rag && this.ragdoll ? this.ragdoll.save() : null; },
+    loadRag(st) { if (st && this.ragdoll) { this.ragdoll.load(st); this.rag = true; this.deathT = 1; this.ragdoll.pose(); } },
+    resetRagdoll() { this.rag = null; },
     dispose() {
       root.parent && root.parent.remove(root);
       gunHolder.clear(); // Waffengeometrien sind zwischengespeichert und werden weiterverwendet

@@ -59,6 +59,8 @@ const RULES = [
   [/^Runde (\d+)$/, (m) => `Round ${m[1]}`],
   [/^Getötet von (.+) \((.+?)(, Kopfschuss)?\)$/, (m) => `Killed by ${m[1]} (${tl(m[2])}${m[3] ? ', headshot' : ''})`],
   [/^Aufgehoben: (.+)$/, (m) => `Picked up: ${tl(m[1])}`],
+  [/^Im Deathmatch immer dabei$/, () => 'Always included in deathmatch'],
+  [/^Waffenwahl nur kurz nach dem Erscheinen\.$/, () => 'Weapon choice only shortly after spawning.'],
   [/^Sturzschaden: (\d+)$/, (m) => `Fall damage: ${m[1]}`],
   [/^Sammeln vor (.+) – warten auf das Team\.$/, (m) => `Regroup before ${m[1]} – waiting for the team.`],
   [/^Rauch auf (.+) – dann rein!$/, (m) => `Smoke ${m[1]} – then go in!`],
@@ -103,4 +105,25 @@ addTexts({
   teamT: 'Terrorists', teamCTlong: 'Counter-Terrorists', colName: 'Name', colKills: 'Kills', colDeaths: 'Deaths', colMoney: 'Money',
   boardFoot: 'Round {0} · First to {1} rounds wins · Sides switch after {2} rounds',
   bombIcon: '💣 Bomb', buyIcon: '🛒 Buy zone [{0}]', pauseText: 'Click to continue.', loading: 'Loading …',
+});
+
+// Team-Deathmatch
+addTexts({
+  dmTitle: 'Team-Deathmatch', dmRound: 'Deathmatch',
+  dmHelp: 'Team-Deathmatch: Jeder Abschuss zählt für dein Team. Nach dem Tod geht es sofort weiter. [{0}] öffnet die kostenlose Waffenwahl.',
+  dmPick: '[{0}]: Waffe wählen (kostenlos)',
+  dmResult: 'Abschüsse {0} : {1} (T : CT) · Deine Bilanz: {2} Kills, {3} Tode',
+  dmBoardFoot: 'Team-Deathmatch · Das Team mit den meisten Abschüssen gewinnt · Wiedereinstieg nach wenigen Sekunden',
+  dmBuyInfo: 'Deathmatch: Alle Waffen sind kostenlos. Die Wahl gilt auch für jedes weitere Erscheinen. Wählen kannst du in den ersten Sekunden nach dem Erscheinen.',
+  dmBuyTitle: 'Waffenwahl (kostenlos)', dmRespawn: 'Wiedereinstieg in {0} s',
+  kcTitle: 'KILLCAM', kcSkip: 'Leertaste oder Klick: überspringen',
+}, {
+  dmTitle: 'Team Deathmatch', dmRound: 'Deathmatch',
+  dmHelp: 'Team Deathmatch: every kill counts for your team. You respawn right after dying. [{0}] opens the free weapon menu.',
+  dmPick: '[{0}]: choose weapon (free)',
+  dmResult: 'Kills {0} : {1} (T : CT) · Your record: {2} kills, {3} deaths',
+  dmBoardFoot: 'Team Deathmatch · The team with the most kills wins · Respawn after a few seconds',
+  dmBuyInfo: 'Deathmatch: all weapons are free. Your choice is kept for every respawn. You can choose during the first seconds after spawning.',
+  dmBuyTitle: 'Weapon menu (free)', dmRespawn: 'Respawn in {0} s',
+  kcTitle: 'KILLCAM', kcSkip: 'Space or click: skip',
 });

@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Sandsturm – Taktik-Shooter</title>
 <meta name="claude:search" content="Ein 3D-Ego-Shooter im Browser: Terroristen gegen Antiterroreinheit auf einer Wüstenkarte mit zwei Bombenplätzen, gespielt gegen Bots. Man kauft Waffen, legt oder entschärft die Bombe und gewinnt Runden. Sandfarbene Mauern, Holzkisten, Radar und Kaufmenü – ein rundenbasierter Taktik-Shooter.">
 <style>
@@ -150,6 +150,11 @@
   #gpuNotice.show { opacity: 1; transform: translate(-50%, 0); }
   .apinote { font-size: 12px; color: #d9a85a; margin: -4px 0 6px; min-height: 0; }
   .apinote:empty { display: none; }
+  #kclabel { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); padding: 6px 16px; background: rgba(150,20,14,.82); color: #fff; font: 700 15px/1.3 system-ui, sans-serif; letter-spacing: .08em; border-radius: 4px; text-align: center; }
+  #kclabel small { display: block; font-weight: 400; letter-spacing: 0; opacity: .85; font-size: 12px; }
+  #hud.kc::before, #hud.kc::after { content: ''; position: absolute; left: 0; right: 0; height: 7vh; background: #000; z-index: 0; pointer-events: none; }
+  #hud.kc::before { top: 0; } #hud.kc::after { bottom: 0; }
+  #hud.kc #cross, #hud.kc #buyicon, #hud.kc #spec { display: none; }
 </style>
 </head>
 <body>
@@ -178,6 +183,7 @@
   <div id="progresslabel"></div>
   <div id="progress" class="panel hidden"><div class="bar"></div></div>
   <div id="spec"></div>
+  <div id="kclabel" class="hidden"></div>
   <div id="hitdir"><div></div></div>
   <div id="hurt"></div>
   <div id="blind"></div>
@@ -193,12 +199,14 @@
     <div class="tabs" id="tabs"><button data-tab="game" class="on" data-i18n="tabGame">Spiel</button><button data-tab="gfx" data-i18n="tabGfx">Grafik</button><button data-tab="ctrl" data-i18n="tabCtrl">Steuerung</button><button data-tab="xhair" data-i18n="tabXhair">Fadenkreuz</button><button data-tab="stats" data-i18n="tabStats">Statistik</button><button data-tab="backup" data-i18n="tabBackup">Sichern</button></div>
     <div class="tab" id="tab-game">
       <div class="opt"><label data-i18n="lang">Sprache</label><div class="seg" id="optLang"><button data-v="de" class="on">Deutsch</button><button data-v="en">English</button></div></div>
+      <div class="opt"><label data-i18n="mode">Modus</label><div class="seg" id="optMode"><button data-v="classic" class="on" data-i18n="modeClassic">Bombe legen (klassisch)</button><button data-v="dm" data-i18n="modeDm">Team-Deathmatch</button></div></div>
       <div class="opt"><label data-i18n="map">Karte</label><div class="seg" id="optMap"><button data-v="oase" class="on" data-i18n="mapOase">Oase (Wüste)</button><button data-v="altstadt" data-i18n="mapAltstadt">Altstadt (Mittelmeer)</button><button data-v="borgo" data-i18n="mapBorgo">Borgo (Toskana)</button><button data-v="tempel" data-i18n="mapTempel">Tempel (Dschungel)</button><button data-v="werft" data-i18n="mapWerft">Werft (Hafen)</button><button data-v="zitadelle" data-i18n="mapZitadelle">Zitadelle (Wüstenfestung)</button><button data-v="bergdorf" data-i18n="mapBergdorf">Bergdorf (Schnee)</button><button data-v="bahnhof" data-i18n="mapBahnhof">Bahnhof (Stadt)</button></div></div>
       <div class="opt"><label data-i18n="team">Team</label><div class="seg" id="optTeam"><button data-v="T" data-i18n="teamT">Terroristen</button><button data-v="CT" data-i18n="teamCT">Antiterror</button><button data-v="auto" class="on" data-i18n="auto">Automatisch</button></div></div>
       <div class="opt"><label data-i18n="size">Spieler pro Team</label><div class="seg" id="optSize"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5" class="on">5</button></div></div>
       <div class="opt"><label data-i18n="diff">Bot-Schwierigkeit</label><div class="seg" id="optDiff"><button data-v="leicht" data-i18n="diffEasy">Einfach</button><button data-v="normal" class="on" data-i18n="diffMid">Mittel</button><button data-v="schwer" data-i18n="diffHard">Schwer</button><button data-v="gemischt" data-i18n="diffMix">Gemischt</button></div></div>
       <div class="opt"><label data-i18n="freeze">Startzeit (Waffenkauf)</label><div class="seg" id="optFreeze"><button data-v="3">3 s</button><button data-v="5">5 s</button><button data-v="10" class="on">10 s</button><button data-v="15">15 s</button><button data-v="20">20 s</button></div></div>
       <div class="opt"><label data-i18n="vol">Lautstärke</label><input type="range" id="optVol" min="0" max="1" step="0.05" value="0.6"></div>
+      <div class="opt"><label data-i18n="killcam">Killcam</label><div class="seg" id="optKillcam"><button data-v="0" data-i18n="off">Aus</button><button data-v="1" class="on" data-i18n="on">An</button></div></div>
       <div class="opt"><label data-i18n="voice">Stimmen (Funk und Rufe)</label><div class="seg" id="optVoice"><button data-v="0" data-i18n="off">Aus</button><button data-v="1" class="on" data-i18n="on">An</button></div></div>
     </div>
     <div class="tab hidden" id="tab-gfx">
@@ -214,6 +222,7 @@
       <div class="opt"><label data-i18n="sens">Mausempfindlichkeit</label><input type="range" id="optSens" min="0.3" max="4" step="0.05" value="1.4"><span id="sensv">1.40</span></div>
       <div class="opt"><label data-i18n="raw">Mausbeschleunigung</label><div class="seg" id="optRaw"><button data-v="1" class="on" data-i18n="rawOff">Aus (rohe Eingabe)</button><button data-v="0" data-i18n="rawOn">System</button></div></div>
       <div class="hint" data-i18n="rawHint">„Aus“ übernimmt die Mausbewegung 1:1 ohne die Beschleunigung des Betriebssystems – gleiche Handbewegung, gleicher Drehwinkel.</div>
+      <div class="opt"><label data-i18n="touch">Touch-Steuerung</label><div class="seg" id="optTouch"><button data-v="auto" class="on" data-i18n="touchAuto">Automatisch</button><button data-v="on" data-i18n="on">An</button><button data-v="off" data-i18n="off">Aus</button></div></div>
       <div class="opt"><label data-i18n="wheel">Mausrad</label><div class="seg" id="optWheel"><button data-v="weapon" class="on" data-i18n="wheelWeapon">Waffe wechseln</button><button data-v="jump" data-i18n="wheelJump">Springen (Bunny-Hop)</button></div></div>
       <div class="opt"><label data-i18n="invert">Maus invertieren</label><div class="seg" id="optInvert"><button data-v="0" class="on" data-i18n="off">Aus</button><button data-v="1" data-i18n="on">An</button></div></div>
       <div class="binds" id="binds"></div>

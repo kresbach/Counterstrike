@@ -28,6 +28,7 @@ export class BotBrain {
     this.moveDir = null;
     this.mv = null; this.sv = 0; this.speedK = 1; this.dt = 1 / 60;
     this.walkGlanceAt = 0; this.walkGlance = 0; this.walkGlanceUntil = 0;
+    this.dm = false; this.dmGoal = null; this.dmGoalUntil = 0;
   }
 
   // Vom Spiel zu Rundenbeginn gesetzt
@@ -299,6 +300,33 @@ export class BotBrain {
       this.wantsMove = true;
       this.navigate(goalF);
       if (d < 6 && L.input && L.input.walk) inp.walk = true;
+      return;
+    }
+    // Team-Deathmatch: Geräuschen und zuletzt gesehenen Gegnern nachgehen, sonst in die Nähe eines Gegners
+    if (this.dm) {
+      const dg = this.dmGoal;
+      if (!dg || now > this.dmGoalUntil || Math.hypot(e.pos.x - dg.x, e.pos.z - dg.z) < 2) {
+        let p = null;
+        if (this.heard && now - this.heard.t < 6) { p = this.heard.pos; this.heard = null; }
+        else if (this.lastSeen && now - this.lastSeenTime < 8 && (!dg || Math.hypot(this.lastSeen.x - dg.x, this.lastSeen.z - dg.z) > 2)) p = this.lastSeen;
+        const spots = g.dmSpots || [];
+        if (!p && spots.length) {
+          const foes = g.entities.filter((o) => o.alive && o.team !== e.team);
+          const f = foes.length && Math.random() < 0.75 ? foes[Math.floor(Math.random() * foes.length)] : null;
+          let best = null, bd = Infinity;
+          for (let i = 0; i < 12; i++) {
+            const s = spots[Math.floor(Math.random() * spots.length)];
+            const d = f ? Math.hypot(s.x - f.pos.x, s.z - f.pos.z) : -Math.hypot(s.x - e.pos.x, s.z - e.pos.z);
+            if (d < bd) { bd = d; best = s; }
+          }
+          p = best;
+        }
+        if (!p) { inp.f = 0; inp.s = 0; return; }
+        this.dmGoal = { x: p.x, z: p.z }; this.dmGoalUntil = now + rand(5, 9);
+        this.path = null;
+      }
+      this.wantsMove = true;
+      this.navigate(this.dmGoal);
       return;
     }
     let goal = null;

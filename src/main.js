@@ -15,8 +15,9 @@ import { XHAIR_DEFAULT, xhairCfg, drawXhair } from './crosshair.js';
 
 const $ = (id) => document.getElementById(id);
 let canvas = $('view');
+import { TouchControls, isTouchDevice } from './touch.js';
 const opts = { team: 'auto', size: 5, difficulty: 'normal', sens: 1.4, volume: 0.6, gfx: 'high', freeze: 10, map: 'oase', full: 0, fps: 0, res: 0, api: 'auto',
-  lang: (navigator.language || 'de').startsWith('de') ? 'de' : 'en', raw: 1, invert: 0, wheel: 'weapon', keys: {}, xhair: {} };
+  lang: (navigator.language || 'de').startsWith('de') ? 'de' : 'en', raw: 1, invert: 0, wheel: 'weapon', mode: 'classic', killcam: 1, touch: 'auto', keys: {}, xhair: {} };
 try { Object.assign(opts, JSON.parse(localStorage.getItem('sandsturm-opts') || '{}')); } catch { /* egal */ }
 const saveOpts = () => { try { localStorage.setItem('sandsturm-opts', JSON.stringify(opts)); } catch { /* egal */ } };
 
@@ -42,6 +43,7 @@ addTexts({
   bkCopyManual: 'Der Text steht unten markiert. Mit Strg+C kopieren.', bkBad: 'Das ist keine gültige Sandsturm-Sicherung.', bkDone: 'Übernommen: {0}.',
 }, {
   wheel: 'Mouse wheel', wheelWeapon: 'Switch weapon', wheelJump: 'Jump (bunny hop)',
+  touch: 'Touch controls', touchAuto: 'Automatic', killcam: 'Killcam', mode: 'Mode', modeClassic: 'Bomb defusal (classic)', modeDm: 'Team deathmatch',
   tabStats: 'Statistics', tabBackup: 'Backup', stWeapons: 'Kills by weapon', stMaps: 'Maps', stReset: 'Reset statistics',
   bkExport: 'Export', bkExportHint: 'Saves key bindings, crosshair, mouse, sound and game options plus your statistics to a file. Graphics settings stay separate on each device.',
   bkSettings: 'Settings', bkStatsL: 'Statistics', bkFile: 'Save as file', bkCopy: 'Copy text', bkImport: 'Import',
@@ -72,7 +74,7 @@ function bindSeg(id, key, num = false, onChange = null) {
 }
 bindSeg('optMap', 'map', false, () => prebuild(opts.map)); bindSeg('optTeam', 'team'); bindSeg('optSize', 'size', true); bindSeg('optDiff', 'difficulty'); bindSeg('optGfx', 'gfx'); bindSeg('optFreeze', 'freeze', true); bindSeg('optFull', 'full', true); bindSeg('optFps', 'fps', true); bindSeg('optRes', 'res', true); bindSeg('optApi', 'api');
 bindSeg('optVoice', 'voice', true); bindSeg('optRaw', 'raw', true); bindSeg('optInvert', 'invert', true);
-bindSeg('optWheel', 'wheel');
+bindSeg('optWheel', 'wheel'); bindSeg('optMode', 'mode'); bindSeg('optTouch', 'touch'); bindSeg('optKillcam', 'killcam', true);
 bindSeg('optLang', 'lang', false, () => { setLang(opts.lang); refreshTexts(); });
 if (!gpuAvailable()) { const b = document.querySelector('#optApi [data-v="webgpu"]'); if (b) { b.disabled = true; b.title = t('noGpu'); } }
 
@@ -188,7 +190,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) Stats
 // Geräteabhängige Grafikoptionen (gfx, res, api, full, fps) werden bewusst nicht übertragen.
 const PORTABLE = {
   lang: ['de', 'en'], team: ['T', 'CT', 'auto'], size: [2, 3, 4, 5], difficulty: ['leicht', 'normal', 'schwer', 'gemischt'],
-  freeze: [3, 5, 10, 15, 20], raw: [0, 1], invert: [0, 1], voice: [0, 1], wheel: ['weapon', 'jump'], map: null,
+  freeze: [3, 5, 10, 15, 20], raw: [0, 1], invert: [0, 1], voice: [0, 1], wheel: ['weapon', 'jump'], mode: ['classic', 'dm'], killcam: [0, 1], map: null,
 };
 function exportData() {
   const out = { app: 'sandsturm', kind: 'backup', v: 1, created: new Date().toISOString() };
@@ -279,7 +281,7 @@ function importText(text) {
   if (done.length) bkMsg(t('bkDone', done.join(' + ')), true); else bkMsg(t('bkBad'), false);
 }
 function applyOptsToUI() {
-  const segs = { optWheel: 'wheel', optMap: 'map', optTeam: 'team', optSize: 'size', optDiff: 'difficulty', optFreeze: 'freeze', optVoice: 'voice', optRaw: 'raw', optInvert: 'invert', optLang: 'lang' };
+  const segs = { optTouch: 'touch', optKillcam: 'killcam', optMode: 'mode', optWheel: 'wheel', optMap: 'map', optTeam: 'team', optSize: 'size', optDiff: 'difficulty', optFreeze: 'freeze', optVoice: 'voice', optRaw: 'raw', optInvert: 'invert', optLang: 'lang' };
   for (const [id, key] of Object.entries(segs)) $(id).querySelectorAll('button').forEach((b) => b.classList.toggle('on', String(opts[key]) === b.dataset.v));
   $('optSens').value = opts.sens; $('sensv').textContent = (+opts.sens).toFixed(2);
   $('optVol').value = opts.volume; Sound.setVolume(opts.volume); Voice.setVolume(opts.volume);
@@ -291,8 +293,22 @@ let last = 0;
 let boardHeld = false;
 const keys = new Set();
 
-function locked() { return document.pointerLockElement === canvas; }
+// Touch-Geräte: kein Mauszeiger-Fang, stattdessen Bildschirm-Steuerung
+const touchMode = () => opts.touch === 'on' || (opts.touch !== 'off' && isTouchDevice());
+let touchActive = false;
+const touch = new TouchControls({ getGame: () => game, opts, onPause: () => pauseTouch() });
+function pauseTouch() {
+  touchActive = false; touch.show(false);
+  if (game && !game.over) { game.paused = true; $('pause').classList.remove('hidden'); clearInput(); }
+}
+function locked() { return touchActive || document.pointerLockElement === canvas; }
 function requestLock() {
+  if (touchMode()) {
+    touchActive = true; touch.show(true);
+    $('pause').classList.add('hidden');
+    if (game && !game.over) game.paused = false;
+    return;
+  }
   try {
     // rohe Mauseingabe = ohne Mausbeschleunigung des Systems (falls vom Browser unterstützt)
     const r = canvas.requestPointerLock(opts.raw ? { unadjustedMovement: true } : {});
@@ -365,6 +381,7 @@ async function startGame(forceGL = false) {
   };
   game.onGameOver = (title, text) => {
     document.exitPointerLock && document.exitPointerLock();
+    touchActive = false; touch.show(false);
     $('goTitle').textContent = tl(title); $('goText').textContent = tl(text);
     $('gameover').classList.remove('hidden');
   };
@@ -393,11 +410,12 @@ $('againBtn').addEventListener('click', () => { enterFullscreen(); startGame(); 
 $('resumeBtn').addEventListener('click', () => { enterFullscreen(); requestLock(); });
 $('quitBtn').addEventListener('click', () => {
   if (game) { if (!game.over) Stats.add('playSec', Math.round((performance.now() - game.startedAt) / 1000)); Stats.save(); game.dispose(); game.hud.show(false); game = null; }
+  touchActive = false; touch.show(false);
   $('pause').classList.add('hidden'); $('menu').classList.remove('hidden');
 });
 
 document.addEventListener('pointerlockchange', () => {
-  if (!game || game.over) return;
+  if (!game || game.over || touchActive) return;
   if (locked()) { $('pause').classList.add('hidden'); game.paused = false; }
   else if (!game.hud.buyOpen) { game.paused = true; $('pause').classList.remove('hidden'); clearInput(); }
 });
@@ -459,7 +477,7 @@ addEventListener('keydown', (e) => {
   applyKeys();
   const p = game.player;
   if (e.repeat) return;
-  if (!p.alive && act === 'jump') { game.specThird = !game.specThird; return; }
+  if (!p.alive && act === 'jump') { if (!game.skipKillcam()) game.specThird = !game.specThird; return; }
   switch (act) {
     case 'slot1': p.select('primary'); break;
     case 'slot2': p.select('secondary'); break;
@@ -524,7 +542,7 @@ function radialClose() { if (radial) { radial.box.classList.add('hidden'); radia
 
 function onCanvasDown(e) {
   if (!game || !locked()) return;
-  if (!game.player.alive) { if (e.button === 0) game.nextSpec(1); if (e.button === 2) game.nextSpec(-1); return; }
+  if (!game.player.alive) { if (game.skipKillcam()) return; if (e.button === 0) game.nextSpec(1); if (e.button === 2) game.nextSpec(-1); return; }
   if (radial) { if (e.button === 0 && radial.sel >= 0) radialPick(radial.sel); else radialClose(); return; }
   if (e.button === 0) game.player.input.fire = true;
   if (e.button === 2) game.player.input.alt = true;
@@ -565,6 +583,7 @@ function frame(t) {
   const dt = Math.min(0.05, (t - last) / 1000 || 0.016);
   last = t;
   if (!game) return;
+  if (touchActive) { touch.apply(game); touch.root.classList.toggle('dim', !!game.hud.buyOpen); }
   if (!game.paused && !game.over) {
     // Feste Teilschritte für stabile Physik
     let rest = dt;
