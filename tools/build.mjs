@@ -72,3 +72,14 @@ const opts = {
 };
 if (watch) await (await esbuild.context(opts)).watch();
 else await esbuild.build(opts);
+
+// Zwischenspeicher des Browsers umgehen: Prüfsumme der fertigen Datei an den Skript-Pfad hängen
+if (!watch) {
+  const fs = await import('node:fs');
+  const out = fs.readFileSync(path.join(here, '../dist/game.js'));
+  const v = createHash('sha1').update(out).digest('hex').slice(0, 10);
+  const htmlPath = path.join(here, '../index.html');
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  const next = html.replace(/<script src="dist\/game\.js(\?v=[0-9a-f]+)?"><\/script>/, `<script src="dist/game.js?v=${v}"></script>`);
+  if (next !== html) fs.writeFileSync(htmlPath, next);
+}

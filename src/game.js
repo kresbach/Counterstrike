@@ -1573,7 +1573,12 @@ export class Game {
       const sh = d2 < 484;
       if (e0.model.shadowOn !== sh) { e0.model.shadowOn = sh; e0.model.root.traverse((o) => { if (o.isMesh) o.castShadow = sh; }); }
       if (!far || (this.frameNo + e0.id) % 2 === 0) e0.model.update(e, far ? dt * 2 : dt, this.now);
-      e0.model.root.visible = e0 !== vr || !!this.thirdPerson();
+      // Ego-Sicht: die eigene bzw. beobachtete Figur nie zeichnen, ebenso Figuren direkt an der Kamera
+      // (sonst ragen deren Waffe und Hände neben der Ego-Waffe ins Bild)
+      const tp = !!this.thirdPerson();
+      let vis = e0 !== vr || tp;
+      if (vis && !tp && vr && e.alive && Math.hypot(e.pos.x - cam.position.x, e.pos.z - cam.position.z) < 0.75 && Math.abs(e.pos.y + 1 - cam.position.y) < 1.3) vis = false;
+      e0.model.root.visible = vis;
     }
     this.frameNo = (this.frameNo || 0) + 1;
     const lightMoved = this.lights.follow(cam.position);
