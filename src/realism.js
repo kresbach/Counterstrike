@@ -172,16 +172,16 @@ export function createGradePass(sharp = 0.45) {
         c = clamp((c + (a + b + d2 + e) * w) / (1.0 + 4.0 * w), 0.0, 1.0);
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
         // Dunstschleier entfernen: Schwarzpunkt leicht absenken, Sättigung leicht anheben
-        c = max(c - 0.018, 0.0) * 1.03;
+        c = max(c - 0.012, 0.0) * 1.03;
         c = mix(vec3(l), c, 1.06);
         c += vec3(0.025, 0.012, -0.02) * smoothstep(0.45, 1.0, l);
         c += vec3(-0.012, 0.0, 0.018) * (1.0 - smoothstep(0.0, 0.35, l));
         // sanfte S-Kurve
         c = clamp(c, 0.0, 1.0);
-        c = mix(c, c * c * (3.0 - 2.0 * c), 0.34);
+        c = mix(c, c * c * (3.0 - 2.0 * c), 0.28);
         // Vignette
         vec2 d = vUv - 0.5; d.x *= res.x / res.y;
-        c *= 1.0 - smoothstep(0.35, 1.15, length(d)) * 0.42;
+        c *= 1.0 - smoothstep(0.35, 1.15, length(d)) * 0.32;
         // feines, ruhendes Dithering gegen Farbstufen (nicht animiert -> kein Flimmern)
         c += (h(vUv * res) - 0.5) * 0.004;
         gl_FragColor = vec4(c, 1.0);
@@ -191,7 +191,7 @@ export function createGradePass(sharp = 0.45) {
 }
 
 // ---------------- Lichtstrahlen (God Rays) + Linsenreflexe ----------------
-// 1) Szene in Viertel-Auflösung schwarz vor weißem Himmel rendern (Verdeckungsmaske),
+// 1) Verdeckungsmaske in Viertel-Auflösung aus dem Alphakanal des Bildes (Himmel schreibt Alpha 0),
 // 2) radial zur Sonne hin verwischen, 3) zum Bild addieren, dazu Blendenflecke und Sonnenhof.
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
@@ -204,7 +204,19 @@ export class SunPass extends Pass {
     this.needsSwap = true;
     this.occRT = new THREE.WebGLRenderTarget(320, 180);
     this.rayRT = new THREE.WebGLRenderTarget(320, 180, { type: THREE.HalfFloatType });
-    this.black = new THREE.MeshBasicMaterial({ color: 0x000000, fog: false });
+    this.maskMat = new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null }, px: { value: new THREE.Vector2() } },
+      vertexShader: QUAD_VS,
+      fragmentShader: `
+        uniform sampler2D tDiffuse; uniform vec2 px; varying vec2 vUv;
+        void main(){
+          float a = texture2D(tDiffuse, vUv + px).a + texture2D(tDiffuse, vUv - px).a
+            + texture2D(tDiffuse, vUv + vec2(px.x, -px.y)).a + texture2D(tDiffuse, vUv + vec2(-px.x, px.y)).a;
+          gl_FragColor = vec4(vec3(clamp(1.0 - a * 0.25, 0.0, 1.0)), 1.0);
+        }`,
+      depthTest: false, depthWrite: false,
+    });
+    this.maskQuad = new FullScreenQuad(this.maskMat);
     this.sunUv = new THREE.Vector2(0.5, 0.5);
     this.rayMat = new THREE.ShaderMaterial({
       uniforms: { tOcc: { value: null }, sunPos: { value: this.sunUv }, aspect: { value: 16 / 9 } },
@@ -275,7 +287,7 @@ export class SunPass extends Pass {
     });
     this.rayQuad = new FullScreenQuad(this.rayMat);
     this.compQuad = new FullScreenQuad(this.compMat);
-    this._v = new THREE.Vector3(); this._f = new THREE.Vector3(); this._c = new THREE.Color();
+    this._v = new THREE.Vector3(); this._f = new THREE.Vector3();
   }
   setSize(w, h) {
     this.occRT.setSize(Math.max(64, w >> 2), Math.max(36, h >> 2));
@@ -292,16 +304,11 @@ export class SunPass extends Pass {
     if (facing > 0.05 && this.sky) {
       this.sunUv.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
       strength = Math.min(1, (facing - 0.05) / 0.5);
-      // Verdeckungsmaske
-      const sc = this.scene;
-      const ov = sc.overrideMaterial, fog = sc.fog, bg = sc.background, skyVis = this.sky ? this.sky.visible : false;
-      renderer.getClearColor(this._c); const ca = renderer.getClearAlpha();
-      sc.overrideMaterial = this.black; sc.fog = null; sc.background = null; if (this.sky) this.sky.visible = false;
+      // Verdeckungsmaske (kein zweiter Szenendurchgang nötig)
+      this.maskMat.uniforms.tDiffuse.value = readBuffer.texture;
+      this.maskMat.uniforms.px.value.set(1 / readBuffer.width, 1 / readBuffer.height);
       renderer.setRenderTarget(this.occRT);
-      renderer.setClearColor(0xffffff, 1); renderer.clear();
-      renderer.render(sc, cam);
-      sc.overrideMaterial = ov; sc.fog = fog; sc.background = bg; if (this.sky) this.sky.visible = skyVis;
-      renderer.setClearColor(this._c, ca);
+      this.maskQuad.render(renderer);
       // Strahlen
       this.rayMat.uniforms.tOcc.value = this.occRT.texture;
       renderer.setRenderTarget(this.rayRT); renderer.clear();

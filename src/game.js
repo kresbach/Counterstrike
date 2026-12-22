@@ -13,7 +13,7 @@ import { BotMemory } from './memory.js';
 import { t, addTexts } from './i18n.js';
 import { Voice } from './voice.js';
 import { ViewModel, buildGun } from './guns.js';
-import { createSky, makeEnvironment, createLights, createComposer, createDust, SUN_DIR } from './env.js';
+import { createSky, makeEnvironment, createLights, createComposer, createDust, createBlobs, SUN_DIR } from './env.js';
 import { setAnisotropy, snowLayer } from './textures.js';
 import { setRealismQuality } from './realism.js';
 import { createGpuPost, watchGpu, checkFrame } from './gpu.js';
@@ -66,7 +66,7 @@ export class Game {
     this.scene.fog = new THREE.FogExp2(...(MAP.fog || [0xd6cab4, 0.0026]));
     this.camera = new THREE.PerspectiveCamera(74, 1, 0.05, 1500);
     this.baseFov = 74;
-    this.sky = createSky(this.gpu);
+    this.sky = createSky(this.gpu, !this.gpu && Q !== 'low');
     this.scene.add(this.sky);
     this.scene.environment = makeEnvironment(this.renderer);
     this.scene.environmentIntensity = 0.55;
@@ -87,6 +87,8 @@ export class Game {
       });
       this.scene.add(this.snow);
     }
+    // weiche Kontaktschatten unter Figuren (ein einziger Zeichenaufruf)
+    this.blobs = Q === 'low' ? null : createBlobs(this.scene);
     this.dust = Q === 'low' ? null : createDust(this.scene);
     this.effects = new Effects(this.scene, Q);
     this.effects.camPos = this.camera.position;
@@ -1609,6 +1611,7 @@ export class Game {
       this.viewmodel.setWeapon(v);
       this.viewmodel.update(dt, v, this.now, this.mouseDX, this.mouseDY);
     }
+    if (this.blobs) this.blobs.update(this.entities);
     this.updateLods(cam.position);
     this.updateShadowCache(lightMoved);
     this.adaptResolution(dt);

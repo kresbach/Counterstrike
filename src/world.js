@@ -234,20 +234,44 @@ export function buildWorld(scene, quality) {
 
   // ---------- Wandflächen ----------
   // Fläche entlang einer Seite, zwischen Höhe y0..y1 mit Versatz nach außen
+  // Höhe einer Zelle für Eckentscheidungen (0 = offen)
+  const topOf = (x, z) => { const ch = cellAt(x, z); return isWallCh(ch) ? H0(x, z) : ch === 'w' ? 2.6 : ceilAt(x, z) > 0 ? 99 : PLATFORM.has(ch) ? cellH(x, z) : 0; };
+  // Enden einer Zellseite: Innenecke (Nachbarwand steht davor) oder Außenecke (eigene Wand endet)
+  const ends = (f, y0, y1) => {
+    const [bx, bz] = f.nb, [tx, tz] = f.t, [nx, nz] = f.n;
+    const at = (k) => {
+      const inner = isWallCh(cellAt(bx + tx * k, bz + tz * k)) && H0(bx + tx * k, bz + tz * k) > y0 + 0.01;
+      return { inner, outer: !inner && topOf(bx - nx + tx * k, bz - nz + tz * k) < y1 - 0.01 };
+    };
+    return [at(-1), at(1)];
+  };
   const sideQuad = (key, f, s0, s1, y0, y1, off, c0, c1, uvMode) => {
+    if (!f.nb || s0 !== 0 || s1 !== CELL) return sidePart(key, f, s0, s1, y0, y1, off, c0, c1, uvMode);
+    const [l, r] = ends(f, y0, y1);
+    // vorstehende Leisten an Außenecken verlängern (sonst Lücke), Innenecken weich abdunkeln
+    if (off > 0 && l.outer) s0 = -off;
+    if (off > 0 && r.outer) s1 = CELL + off;
+    const e0 = l.inner ? 0.8 : s0, e1 = r.inner ? CELL - 0.8 : s1;
+    if (l.inner) sidePart(key, f, s0, e0, y0, y1, off, c0, c1, uvMode, 0.62, 1);
+    sidePart(key, f, e0, e1, y0, y1, off, c0, c1, uvMode);
+    if (r.inner) sidePart(key, f, e1, s1, y0, y1, off, c0, c1, uvMode, 1, 0.62);
+  };
+  const sidePart = (key, f, s0, s1, y0, y1, off, c0, c1, uvMode, kl = 1, kr = 1) => {
     const [ox, oz] = f.o, [tx, tz] = f.t, [nx, nz] = f.n;
     const P = (s, y) => [ox + tx * s + nx * off, y, oz + tz * s + nz * off];
     const along = (s) => (tx !== 0 ? ox + tx * s : oz + tz * s);
     let uv;
     if (uvMode === 'door') uv = [[s0 / CELL, y0 / 3.4], [s1 / CELL, y0 / 3.4], [s1 / CELL, y1 / 3.4], [s0 / CELL, y1 / 3.4]];
     else { const sc = uvMode === 'stone' ? 1 / 2 : 1 / 3; uv = [[along(s0) * sc, y0 * sc], [along(s1) * sc, y0 * sc], [along(s1) * sc, y1 * sc], [along(s0) * sc, y1 * sc]]; }
-    G(key).quad([P(s0, y0), P(s1, y0), P(s1, y1), P(s0, y1)], [nx, 0, nz], uv, [c0, c0, c1, c1]);
+    G(key).quad([P(s0, y0), P(s1, y0), P(s1, y1), P(s0, y1)], [nx, 0, nz], uv, [c0 * kl, c0 * kr, c1 * kr, c1 * kl]);
   };
   // Waagerechte Leiste (Oberseite/Unterseite eines Vorsprungs)
   const ledge = (key, f, y, off0, off1, up, col) => {
     const [ox, oz] = f.o, [tx, tz] = f.t, [nx, nz] = f.n;
     const P = (s, o) => [ox + tx * s + nx * o, y, oz + tz * s + nz * o];
-    const v = up ? [P(0, off1), P(CELL, off1), P(CELL, off0), P(0, off0)] : [P(0, off0), P(CELL, off0), P(CELL, off1), P(0, off1)];
+    const [l, r] = f.nb && off1 > 0 ? ends(f, y, y) : [{}, {}];
+    const a0 = l.outer ? -off1 : 0, a1 = r.outer ? CELL + off1 : CELL;
+    const v = up ? [P(a0, off1), P(a1, off1), P(a1, off0), P(a0, off0)] : [P(a0, off0), P(a1, off0), P(a1, off1), P(a0, off1)];
     // Wicklung prüfen: Normale nach oben/unten
     const a = v[0], b = v[1], c = v[2];
     const cr = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
@@ -455,25 +479,38 @@ export function buildWorld(scene, quality) {
   // ---------- Böden ----------
   const paved = MAP.paved;
   const flagged = MAP.flag || (() => false);
-  const solidAt = (x, z) => { const ch = cellAt(x, z); return isWallCh(ch) || ch === 'w'; };
+  // Umgebungsverdeckung am Boden: Anteil der verbauten Fläche im Umkreis (in Eckfarben gebacken, kostet zur Laufzeit nichts)
+  const occ = new Float32Array(W * H);
+  for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
+    const ch = cellAt(x, z);
+    occ[z * W + x] = isWallCh(ch) ? 1 : ch === 'w' ? 0.9 : ch === 'C' ? 0.8 : PLATFORM.has(ch) ? 0.7 * Math.min(1, cellH(x, z) / 1.5) : 0;
+  }
+  const occAt = (x, z) => (x < 0 || z < 0 || x >= W || z >= H ? 1 : occ[z * W + x]);
+  const AO_PTS = [];
+  for (const [r, n] of [[0.2, 6], [0.5, 8], [0.85, 12], [1.25, 16]]) for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * Math.PI * 2; AO_PTS.push([Math.cos(a) * r, Math.sin(a) * r, 1 / n]); }
+  const groundAO = (px, pz) => {
+    let s = 0;
+    for (const [dx, dz, w] of AO_PTS) s += w * occAt(Math.floor((px + dx) / CELL), Math.floor((pz + dz) / CELL));
+    return 1 - 0.9 * s / 4;
+  };
   for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
     const ch = cellAt(cx, cz);
     if (isWallCh(ch) || ch === 'w' || PLATFORM.has(ch) || ch === 'r') continue;
     const key = ch === 'g' ? 'grassF' : roofAt(cx, cz) || MAP.concrete(cx, cz) ? 'conF' : MAP.ballast && MAP.ballast(cx, cz) ? 'balF' : flagged(cx, cz) ? 'flagF' : paved(cx, cz) ? 'cobF' : 'sandF';
     const x0 = cx * CELL, z0 = cz * CELL;
-    // Umgebungsverdeckung pro Ecke
-    const ao = (vx, vz) => {
-      let n = 0;
-      for (const [ax, az] of [[vx - 1, vz - 1], [vx, vz - 1], [vx - 1, vz], [vx, vz]]) if (solidAt(ax, az)) n++;
-      let a = 1 - n * 0.17;
-      if (roofAt(cx, cz)) a *= 0.6;
-      return a;
-    };
     const sc = key === 'cobF' ? 1 / 3 : key === 'sandF' ? 1 / 5 : key === 'flagF' ? 1 / 2.5 : key === 'balF' ? 1 / 2 : 1 / 3;
     const wetK = ch === 'a' ? 0.5 : ch === 'e' || ch === 'E' ? 0.35 : 1;
-    G(key).quad([[x0, 0, z0 + CELL], [x0 + CELL, 0, z0 + CELL], [x0 + CELL, 0, z0], [x0, 0, z0]], [0, 1, 0],
-      [[x0 * sc, (z0 + CELL) * sc], [(x0 + CELL) * sc, (z0 + CELL) * sc], [(x0 + CELL) * sc, z0 * sc], [x0 * sc, z0 * sc]],
-      [ao(cx, cz + 1) * wetK, ao(cx + 1, cz + 1) * wetK, ao(cx + 1, cz) * wetK, ao(cx, cz) * wetK]);
+    const base = wetK * (roofAt(cx, cz) ? 0.6 : 1);
+    // nur Zellen neben Bauteilen fein unterteilen
+    let near = false;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (occAt(cx + dx, cz + dz) > 0) near = true;
+    const N = near ? 3 : 1, st = CELL / N;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const xa = x0 + i * st, xb = xa + st, za = z0 + j * st, zb = za + st;
+      const c = near ? [groundAO(xa, zb), groundAO(xb, zb), groundAO(xb, za), groundAO(xa, za)] : [1, 1, 1, 1];
+      G(key).quad([[xa, 0, zb], [xb, 0, zb], [xb, 0, za], [xa, 0, za]], [0, 1, 0],
+        [[xa * sc, zb * sc], [xb * sc, zb * sc], [xb * sc, za * sc], [xa * sc, za * sc]], c.map((k) => k * base));
+    }
     // Bordsteine zwischen Pflaster und Sand
     if (key === 'cobF' || key === 'flagF') {
       for (let d = 0; d < 4; d++) {

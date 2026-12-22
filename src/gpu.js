@@ -89,33 +89,28 @@ export function vcNodes(mat) {
 }
 
 // ---------------- Himmel ----------------
-export function skyNodeMaterial(sunDir, timeU) {
+// gleiche Rechnung wie SKY_FRAG in env.js; bewusst ohne Verzweigung (Texturzugriffe in If sind in WGSL nicht erlaubt)
+export function skyNodeMaterial(sunDir, timeU, L) {
   const m = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false });
-  const h = (p) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453));
-  const n = (p) => {
-    const i = floor(p), f = fract(p); const u = f.mul(f).mul(f.mul(-2).add(3));
-    return mix(mix(h(i), h(i.add(vec2(1, 0))), u.x), mix(h(i.add(vec2(0, 1))), h(i.add(vec2(1, 1))), u.x), u.y);
-  };
-  const fbm = Fn(([p0]) => {
-    const p = vec2(p0).toVar(); const s = float(0).toVar(); const a = float(0.5).toVar();
-    Loop(6, () => { s.addAssign(a.mul(n(p))); p.mulAssign(2.03); a.mulAssign(0.5); });
-    return s;
-  });
+  const zen = vec3(...L.zen), mid = vec3(...L.mid), hor = vec3(...L.hor);
   m.colorNode = Fn(() => {
     const d = normalize(positionLocal);
     const y = max(d.y, 0);
-    const col = mix(vec3(0.92, 0.86, 0.76), vec3(0.42, 0.62, 0.86), smoothstep(0, 0.25, y)).toVar();
-    col.assign(mix(col, vec3(0.16, 0.38, 0.74), smoothstep(0.25, 1, y)));
+    const col = mix(hor, mid, smoothstep(0, 0.25, y)).toVar();
+    col.assign(mix(col, zen, smoothstep(0.25, 1, y)));
     const sd = max(dot(d, sunDir), 0);
-    col.addAssign(vec3(1, 0.85, 0.6).mul(pow(sd, 12).mul(0.35)).add(vec3(1, 0.95, 0.85).mul(pow(sd, 1200).mul(30))));
-    If(d.y.greaterThan(0), () => {
-      const cuv = d.xz.div(d.y.add(0.12)).mul(1.6).add(vec2(timeU.mul(0.004), timeU.mul(0.002)));
-      const c = smoothstep(0.52, 0.82, fbm(cuv.mul(1.2))).mul(smoothstep(0, 0.18, d.y));
-      const cc = mix(vec3(0.86, 0.84, 0.82), vec3(1, 0.97, 0.92), pow(sd, 3));
-      col.assign(mix(col, cc, c.mul(0.85)));
-    });
-    col.assign(mix(col, vec3(0.88, 0.82, 0.72), float(1).sub(smoothstep(0, 0.08, abs(d.y))).mul(0.6)));
-    If(d.y.lessThan(0), () => { col.assign(mix(vec3(0.82, 0.74, 0.62), vec3(0.6, 0.52, 0.42), smoothstep(0, -0.3, d.y))); });
+    col.addAssign(vec3(1, 0.85, 0.6).mul(pow(sd, 12).mul(0.35)));
+    const cuv = d.xz.div(y.add(0.12)).mul(1.5).add(vec2(timeU.mul(0.006), timeU.mul(0.003))).toVar();
+    const fine = rf(cuv.mul(3.3).add(7)).mul(0.34).toVar();
+    const den = rf(cuv).mul(0.72).add(fine).toVar();
+    const toSun = rf(cuv.add(vec2(sunDir.x * 0.45, sunDir.z * 0.45))).mul(0.72).add(fine);
+    const c = smoothstep(L.cloud[0], L.cloud[1], den).mul(smoothstep(0, 0.16, y)).toVar();
+    const lit = clamp(den.sub(toSun).mul(3.2).add(0.62).sub(den.sub(L.cloud[0]).mul(0.7)), 0, 1);
+    const cc = mix(mix(zen, hor, 0.62).mul(0.82), vec3(1.08, 1.04, 0.98), lit).add(vec3(1, 0.85, 0.6).mul(pow(sd, 6).mul(0.35)));
+    col.assign(mix(col, cc, c.mul(0.9)));
+    col.addAssign(vec3(1, 0.95, 0.85).mul(pow(sd, 1200).mul(30).mul(float(1).sub(c.mul(0.85)))));
+    col.assign(mix(col, hor.mul(0.95), float(1).sub(smoothstep(0, 0.08, abs(d.y))).mul(0.6)));
+    col.assign(mix(col, hor.mul(mix(0.62, 0.88, smoothstep(-0.3, 0, d.y))), step(d.y, 0)));
     return vec4(col, 1);
   })();
   return m;
@@ -196,14 +191,14 @@ export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, qualit
     const w = amp.sqrt().negate().mul(sharp).mul(0.2);
     const c = clamp(c0.add(a.add(b).add(d2).add(e).mul(w)).div(w.mul(4).add(1)), 0, 1).toVar();
     const l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c.assign(max(c.sub(0.018), 0).mul(1.03));
+    c.assign(max(c.sub(0.012), 0).mul(1.03));
     c.assign(mix(vec3(l), c, 1.06));
     c.addAssign(vec3(0.025, 0.012, -0.02).mul(smoothstep(0.45, 1, l)));
     c.addAssign(vec3(-0.012, 0, 0.018).mul(float(1).sub(smoothstep(0, 0.35, l))));
     c.assign(clamp(c, 0, 1));
-    c.assign(mix(c, c.mul(c).mul(c.mul(-2).add(3)), 0.34));
+    c.assign(mix(c, c.mul(c).mul(c.mul(-2).add(3)), 0.28));
     const dv = screenUV.sub(0.5).mul(vec2(res.x.div(res.y), 1));
-    c.mulAssign(float(1).sub(smoothstep(0.35, 1.15, length(dv)).mul(0.42)));
+    c.mulAssign(float(1).sub(smoothstep(0.35, 1.15, length(dv)).mul(0.32)));
     c.addAssign(rh(screenUV.mul(res)).sub(0.5).mul(0.004));
     return vec4(c, 1);
   })();

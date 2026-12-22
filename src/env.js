@@ -9,55 +9,78 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { createGradePass, SunPass } from './realism.js';
 import { skyNodeMaterial } from './gpu.js';
 import { uniform } from 'three/tsl';
+import { MAP, heightAtWorld } from './map.js';
+import { noiseTexture } from './noise.js';
 
 // etwas tiefer stehende Sonne: längere Schatten, mehr Plastizität
 export const SUN_DIR = new THREE.Vector3(0.62, 0.57, 0.38).normalize();
 
+// Himmel und Licht je Kartenthema (lineare Farbwerte). cloud: Schwellen der Wolkendichte (kleiner = mehr Wolken)
+const LOOKS = {
+  wueste: {},
+  mediterran: { zen: [0.1, 0.33, 0.76], mid: [0.36, 0.6, 0.9], hor: [0.86, 0.87, 0.86], cloud: [0.5, 0.66], hemiI: 0.8 },
+  toskana: { zen: [0.15, 0.34, 0.7], mid: [0.48, 0.62, 0.84], hor: [1.0, 0.82, 0.62], cloud: [0.46, 0.64], sun: 0xffe6bc, sunI: 3.5, hemiI: 0.8 },
+  dschungel: { zen: [0.2, 0.42, 0.66], mid: [0.5, 0.66, 0.74], hor: [0.8, 0.86, 0.72], cloud: [0.4, 0.62], sun: 0xfff2d0, hemiSky: 0xcfe4e0, hemiGround: 0x6e7a48, hemiI: 0.9, ground: 0x6a7448 },
+  werft: { zen: [0.24, 0.38, 0.58], mid: [0.5, 0.6, 0.72], hor: [0.84, 0.82, 0.8], cloud: [0.36, 0.6], sun: 0xffeed8, hemiSky: 0xcfdcec, hemiGround: 0x8a8880, hemiI: 1.05, ground: 0x84827c },
+  schnee: { zen: [0.1, 0.3, 0.68], mid: [0.44, 0.64, 0.9], hor: [0.88, 0.92, 0.98], cloud: [0.44, 0.64], sun: 0xfff0dc, sunI: 3.1, hemiSky: 0xc4dcff, hemiGround: 0xb4c0d4, hemiI: 0.95, ground: 0xc8d2e0 },
+  bahnhof: { zen: [0.2, 0.36, 0.62], mid: [0.5, 0.6, 0.76], hor: [0.94, 0.82, 0.68], cloud: [0.38, 0.6], sun: 0xffe8c8, hemiSky: 0xc8d6ea, hemiGround: 0x8c857c, hemiI: 1.0, ground: 0x86827a },
+};
+const BASE_LOOK = {
+  zen: [0.13, 0.35, 0.74], mid: [0.42, 0.62, 0.86], hor: [0.94, 0.86, 0.74], cloud: [0.48, 0.68],
+  sun: 0xfff1dc, sunI: 3.4, hemiSky: 0xbcd6ff, hemiGround: 0xa88660, hemiI: 0.8, ground: 0xb99a70,
+};
+export const skyLook = () => ({ ...BASE_LOOK, ...(LOOKS[MAP.theme] || {}) });
+
 const SKY_VERT = `varying vec3 vDir;
 void main(){ vDir = normalize((modelMatrix*vec4(position,0.0)).xyz); vec4 p = projectionMatrix*viewMatrix*vec4((modelMatrix*vec4(position,1.0)).xyz,1.0); gl_Position = p.xyww; }`;
-const SKY_FRAG = `varying vec3 vDir; uniform vec3 sunDir; uniform float time;
-float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
-float n(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.0-2.0*f);
-  return mix(mix(h(i),h(i+vec2(1,0)),u.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),u.x), u.y); }
-float fbm(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<6;i++){ s+=a*n(p); p*=2.03; a*=0.5; } return s; }
+const SKY_FRAG = `varying vec3 vDir; uniform vec3 sunDir, zen, mid, hor; uniform vec2 cloud; uniform float time, skyAlpha; uniform sampler2D noiseTex;
+float rf(vec2 p){ return texture2D(noiseTex, p / 32.0).g; }
 void main(){
   vec3 d = normalize(vDir);
   float y = max(d.y, 0.0);
-  vec3 zen = vec3(0.16,0.38,0.74), mid = vec3(0.42,0.62,0.86), hor = vec3(0.92,0.86,0.76);
   vec3 col = mix(hor, mid, smoothstep(0.0, 0.25, y));
   col = mix(col, zen, smoothstep(0.25, 1.0, y));
   float sd = max(dot(d, sunDir), 0.0);
-  col += vec3(1.0,0.85,0.6) * pow(sd, 12.0) * 0.35 + vec3(1.0,0.95,0.85) * pow(sd, 1200.0) * 30.0;
-  // Wolken
-  if (d.y > 0.0) {
-    vec2 uv = d.xz / (d.y + 0.12) * 1.6 + vec2(time*0.004, time*0.002);
-    float c = fbm(uv*1.2);
-    c = smoothstep(0.52, 0.82, c) * smoothstep(0.0, 0.18, d.y);
-    vec3 cc = mix(vec3(0.86,0.84,0.82), vec3(1.0,0.97,0.92), pow(sd, 3.0));
-    col = mix(col, cc, c * 0.85);
-  }
+  col += vec3(1.0,0.85,0.6) * pow(sd, 12.0) * 0.35;
+  // Wolken aus der Rauschtextur; Vergleich mit der Dichte in Sonnenrichtung ergibt helle und schattige Seiten
+  vec2 uv = d.xz / (y + 0.12) * 1.5 + vec2(time*0.006, time*0.003);
+  float big = rf(uv), fine = rf(uv * 3.3 + 7.0);
+  float den = big * 0.72 + fine * 0.34;
+  float toSun = rf(uv + sunDir.xz * 0.45) * 0.72 + fine * 0.34;
+  float c = smoothstep(cloud.x, cloud.y, den) * smoothstep(0.0, 0.16, y);
+  float lit = clamp(0.62 + (den - toSun) * 3.2 - (den - cloud.x) * 0.7, 0.0, 1.0);
+  vec3 cc = mix(mix(zen, hor, 0.62) * 0.82, vec3(1.08,1.04,0.98), lit) + vec3(1.0,0.85,0.6) * pow(sd, 6.0) * 0.35;
+  col = mix(col, cc, c * 0.9);
+  col += vec3(1.0,0.95,0.85) * pow(sd, 1200.0) * 30.0 * (1.0 - c * 0.85);
   // Dunst am Horizont
-  col = mix(col, vec3(0.88,0.82,0.72), (1.0 - smoothstep(0.0, 0.08, abs(d.y))) * 0.6);
-  if (d.y < 0.0) col = mix(vec3(0.82,0.74,0.62), vec3(0.6,0.52,0.42), smoothstep(0.0,-0.3,d.y));
-  gl_FragColor = vec4(col, 1.0);
+  col = mix(col, hor * 0.95, (1.0 - smoothstep(0.0, 0.08, abs(d.y))) * 0.6);
+  col = mix(col, hor * mix(0.88, 0.62, smoothstep(0.0, -0.3, d.y)), step(d.y, 0.0));
+  // Alpha 0 kennzeichnet freien Himmel: daraus entsteht die Maske der Sonnenstrahlen
+  gl_FragColor = vec4(col, skyAlpha);
   #include <colorspace_fragment>
 }`;
 
-export function createSky(gpu = false) {
+// mask: freier Himmel mit Alpha 0 (nur sinnvoll, wenn die Nachbearbeitung danach wieder Alpha 1 schreibt)
+export function createSky(gpu = false, mask = false) {
   let mat;
+  const L = skyLook();
   if (gpu) {
     const time = uniform(0);
-    mat = skyNodeMaterial(SUN_DIR.clone(), time);
+    mat = skyNodeMaterial(SUN_DIR.clone(), time, L);
     mat.uniforms = { time };
   } else {
     mat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { sunDir: { value: SUN_DIR.clone() }, time: { value: 0 } },
+      uniforms: {
+        sunDir: { value: SUN_DIR.clone() }, time: { value: 0 }, skyAlpha: { value: mask ? 0 : 1 }, noiseTex: { value: noiseTexture() }, cloud: { value: new THREE.Vector2(...L.cloud) },
+        zen: { value: new THREE.Vector3(...L.zen) }, mid: { value: new THREE.Vector3(...L.mid) }, hor: { value: new THREE.Vector3(...L.hor) },
+      },
     });
   }
   const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 48, 24), mat);
   sky.frustumCulled = false;
-  sky.renderOrder = -10;
+  // nach allen festen Flächen zeichnen: verdeckter Himmel wird per Tiefentest verworfen
+  sky.renderOrder = 10;
   return sky;
 }
 
@@ -65,7 +88,7 @@ export function makeEnvironment(renderer) {
   const pm = renderer.isWebGPURenderer ? new THREE.PMREMGenerator(renderer) : new THREE.WebGLPMREMGenerator(renderer);
   const s = new THREE.Scene();
   s.add(createSky(!!renderer.isWebGPURenderer));
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshBasicMaterial({ color: 0xb99a70 }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshBasicMaterial({ color: skyLook().ground }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -2;
   s.add(ground);
   const rt = pm.fromScene(s, 0.02, 1, 2000);
@@ -74,9 +97,10 @@ export function makeEnvironment(renderer) {
 }
 
 export function createLights(scene, quality) {
-  const hemi = new THREE.HemisphereLight(0xbcd6ff, 0xa88660, 0.75);
+  const L = skyLook();
+  const hemi = new THREE.HemisphereLight(L.hemiSky, L.hemiGround, L.hemiI);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff1dc, 3.4);
+  const sun = new THREE.DirectionalLight(L.sun, L.sunI);
   sun.castShadow = quality !== 'low';
   const size = quality === 'ultra' ? 4096 : 2048;
   sun.shadow.mapSize.set(size, size);
@@ -179,6 +203,36 @@ export function createDust(scene) {
         a[i * 3] = x; a[i * 3 + 1] = y; a[i * 3 + 2] = z;
       }
       g.attributes.position.needsUpdate = true;
+    },
+  };
+}
+
+// Kontaktschatten: weiche dunkle Scheibe unter jeder lebenden Figur. Sie erdet die Figuren auch dort,
+// wo sie im Gebäudeschatten stehen und keinen Sonnenschatten werfen.
+export function createBlobs(scene, max = 24) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(0,0,0,0.62)'); gr.addColorStop(0.35, 'rgba(0,0,0,0.42)'); gr.addColorStop(0.7, 'rgba(0,0,0,0.12)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+  const g = new THREE.PlaneGeometry(1.25, 1.25).rotateX(-Math.PI / 2);
+  const m = new THREE.MeshBasicMaterial({ color: 0x000000, map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const im = new THREE.InstancedMesh(g, m, max);
+  im.frustumCulled = false; im.renderOrder = -1;
+  scene.add(im);
+  const mm = new THREE.Matrix4();
+  return {
+    update(ents) {
+      let n = 0;
+      for (const e of ents) {
+        if (n >= max || !e.alive || !e.model.root.visible) continue;
+        const p = e.model.root.position;
+        const gy = heightAtWorld(p.x, p.z), up = p.y - gy;
+        if (up > 1.2 || up < -0.3) continue;
+        const s = 1 - Math.max(0, up) * 0.6;
+        im.setMatrixAt(n++, mm.makeScale(s, 1, s).setPosition(p.x, gy + 0.015, p.z));
+      }
+      for (let i = n; i < max; i++) im.setMatrixAt(i, mm.makeScale(0, 0, 0));
+      im.instanceMatrix.needsUpdate = true;
     },
   };
 }

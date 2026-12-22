@@ -96,6 +96,18 @@ function mats() {
     green: S({ color: 0x3a4a34, metalness: 0.05, roughness: 0.5, roughnessMap: grain }),
     tan: S({ color: 0x8b7a58, metalness: 0.0, roughness: 0.62, roughnessMap: grain }),
     wood: S({ map: woodTexture(), metalness: 0.0, roughness: 0.48 }),
+    // Pistolen: jede mit eigener Oberfläche
+    glockBlack: S({ color: 0x1b1b1d, metalness: 0.25, roughness: 0.62, roughnessMap: grain }),
+    uspSteel: S({ color: 0x30343b, metalness: 0.7, roughness: 0.46, roughnessMap: grain }),
+    uspPoly: S({ color: 0x26282a, metalness: 0.0, roughness: 0.72, roughnessMap: grain }),
+    sigGrey: S({ color: 0x74777a, metalness: 0.7, roughness: 0.48, roughnessMap: grain }),
+    sigFrame: S({ color: 0x3a3d40, metalness: 0.5, roughness: 0.55, roughnessMap: grain }),
+    fnPoly: S({ color: 0x34383a, metalness: 0.05, roughness: 0.66, roughnessMap: grain }),
+    fnFrame: S({ color: 0x5d5846, metalness: 0.0, roughness: 0.74, roughnessMap: grain }),
+    nickel: S({ color: 0xa9a59c, metalness: 0.9, roughness: 0.36, roughnessMap: grain }),
+    deagleSteel: S({ color: 0xc2c5ca, metalness: 0.92, roughness: 0.34, roughnessMap: grain }),
+    dotW: S({ color: 0xf2f2ea, roughness: 0.6, emissive: 0x33332e }),
+    dotR: S({ color: 0xd8301c, roughness: 0.6, emissive: 0x401008 }),
     chrome: S({ color: 0x9da0a6, metalness: 1.0, roughness: 0.32, envMapIntensity: 0.45 }),
     alloy: S({ color: 0x8e9196, metalness: 0.9, roughness: 0.35 }),
     blade: S({ color: 0xb0b4b8, metalness: 1.0, roughness: 0.24 }),
@@ -154,6 +166,15 @@ class GunBuilder {
     const geo = new THREE.CylinderGeometry(r1, r, Math.abs(u1 - u0), seg);
     geo.rotateX(-Math.PI / 2);
     return this.add(geo, mat, x, y, -(u0 + u1) / 2);
+  }
+  // Querschnitt [x, y] entlang der Laufachse von u0 bis u1
+  prism(sec, u0, u1, y, mat, bevel = 0.001) {
+    const s = new THREE.Shape();
+    sec.forEach(([x, v], i) => (i ? s.lineTo(x, v) : s.moveTo(x, v)));
+    s.closePath();
+    const geo = new THREE.ExtrudeGeometry(s, { depth: u1 - u0 - bevel * 2, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 2 });
+    geo.translate(0, 0, -(u1 - bevel));
+    return this.add(geo, mat, 0, y, 0);
   }
   // Drehkörper entlang der Laufachse, profile: [[u, r], ...]
   lathe(profile, y, mat, x = 0, seg = 20) {
@@ -224,57 +245,182 @@ class GunBuilder {
 const V = (u, y, x = 0) => new THREE.Vector3(x, y, -u);
 
 // ---------------- Pistolen ----------------
-function pistol(b, o) {
-  const { L = 0.19, H = 0.033, sl = 'blued', fr = 'poly', w = 0.026, sil = false, chunky = false, gripMat = fr } = o;
-  const u0 = -0.045, u1 = u0 + L, ys = 0.014;
-  // Schlitten mit abgeschrägter Front
-  b.ext([[u0, ys], [u1 - 0.004, ys], [u1, ys + 0.008], [u1, ys + H - 0.006], [u1 - 0.01, ys + H], [u0 + 0.004, ys + H], [u0, ys + H - 0.006]], w, sl, 0, 0.002);
-  // Griffrillen
-  for (let i = 0; i < 7; i++) b.box(0.0025, H * 0.7, w + 0.0012, u0 + 0.008 + i * 0.006, ys + H * 0.5, sl, 0, 0.0008);
-  // Auswurffenster
-  b.box(0.028, 0.008, 0.002, u0 + L * 0.5, ys + H - 0.008, 'steel', w / 2 + 0.0005, 0.001);
-  b.sights(u0 + 0.01, u1 - 0.012, ys + H);
-  // Lauf sichtbar vorne
-  b.tube(0.0068, u1 - 0.01, u1 + 0.002, ys + H * 0.6, 'steel', 0, 12);
-  // Rahmen + Abzugsbügel
-  const fy = ys - 0.002;
-  b.ext([[u0 + 0.01, fy + 0.004], [u1 - 0.006, fy + 0.004], [u1 - 0.006, fy - 0.01], [u0 + 0.075, fy - 0.012], [u0 + 0.07, fy - 0.03], [u0 + 0.04, fy - 0.033], [u0 + 0.036, fy - 0.012], [u0 + 0.01, fy - 0.01]], w * 0.92, fr, 0, 0.0015,
-    [[[u0 + 0.043, fy - 0.011], [u0 + 0.068, fy - 0.011], [u0 + 0.065, fy - 0.028], [u0 + 0.045, fy - 0.029]]]);
-  b.box(0.004, 0.016, 0.006, u0 + 0.055, fy - 0.017, 'steel', 0, 0.001, -0.3); // Abzug
-  // Griff (schräg nach hinten unten)
-  const gl = chunky ? 0.11 : 0.1;
-  b.ext([[u0 + 0.038, fy - 0.005], [u0 + 0.03, fy - gl * 0.95], [u0 + 0.026, fy - gl], [u0 - 0.012, fy - gl], [u0 - 0.014, fy - gl * 0.9], [u0 + 0.0, fy - 0.004], [u0 - 0.004, fy + 0.002]], w * 1.08, gripMat, 0, 0.003);
-  // Griffschalen-Textur (Rillen)
-  for (let i = 0; i < 6; i++) b.box(0.03, 0.0025, w * 1.08 + 0.002, u0 + 0.014 - i * 0.0028, fy - 0.025 - i * 0.012, gripMat, 0, 0.001, -0.2);
-  b.box(0.04, 0.006, w * 1.1, u0 + 0.007, fy - gl - 0.002, 'steel', 0, 0.002, -0.2); // Magazinboden
-  // Schlittenfang / Hahn
-  b.box(0.012, 0.006, 0.004, u0 + 0.06, ys - 0.001, 'steel', -w / 2 - 0.001, 0.001);
-  if (o.hammer) b.box(0.008, 0.014, 0.008, u0 - 0.002, ys + H * 0.4, 'steel', 0, 0.002, 0.5);
-  let mu = u1 + 0.002;
-  if (sil) { b.lathe([[mu, 0], [mu, 0.014], [mu + 0.004, 0.016], [mu + 0.13, 0.016], [mu + 0.134, 0.012], [mu + 0.134, 0]], ys + H * 0.6, 'poly'); mu += 0.134; }
-  return b.done({
-    grip: V(u0 + 0.012, fy - 0.045), fore: V(u0 + 0.008, fy - 0.06, -0.012), muzzle: V(mu + 0.01, ys + H * 0.6),
-    eject: V(u0 + L * 0.5, ys + H, 0.01), gripAngle: 0.3, foreKind: 'pistol', type: 'pistol', slide: null,
-  });
+// Gemeinsame Bausteine; Schlitten, Rahmen und Griff werden je Modell eigens geformt.
+const pistolAnchors = (b, u0, fy, o) => b.done({
+  grip: V(u0 + 0.012, fy - 0.045), fore: V(u0 + 0.008, fy - 0.06, -0.012), gripAngle: 0.3, foreKind: 'pistol', type: 'pistol', slide: null, ...o,
+});
+// Griffrillen beidseitig, slant neigt sie nach vorn
+function serrations(b, u, y, h, w, n, mat, gap = 0.0055, slant = 0) {
+  for (let i = 0; i < n; i++) b.box(0.0024, h, w + 0.0014, u + i * gap, y, mat, 0, 0.0008, slant);
 }
+// Kimme und Korn mit weißen Punkten
+function dotSights(b, uR, uF, y, mat, wR = 0.018, dot = 'dotW') {
+  for (const x of [-1, 1]) {
+    b.box(0.01, 0.0085, wR * 0.36, uR, y + 0.004, mat, x * wR * 0.32, 0.0012);
+    if (dot) b.box(0.001, 0.0028, 0.0028, uR - 0.0053, y + 0.005, dot, x * wR * 0.32, 0.0004);
+  }
+  b.box(0.01, 0.004, wR, uR, y + 0.001, mat, 0, 0.001);
+  b.box(0.007, 0.0085, 0.0042, uF, y + 0.004, mat, 0, 0.001);
+  if (dot) b.box(0.001, 0.0028, 0.0028, uF - 0.0037, y + 0.0055, dot, 0, 0.0004);
+}
+const muzzleHole = (b, u, y, r = 0.0045) => b.tube(r, u - 0.002, u + 0.0006, y, 'rubber', 0, 14);
+
+// Glock: kantiger schwarzer Klotz, kein Hahn, eckige weiße Kimme, Fingermulden
+function glock(b) {
+  const u0 = -0.045, L = 0.186, u1 = u0 + L, ys = 0.014, H = 0.03, w = 0.0265, fy = ys - 0.002;
+  b.prism([[-w / 2, 0], [w / 2, 0], [w / 2, H - 0.003], [w / 2 - 0.003, H], [-w / 2 + 0.003, H], [-w / 2, H - 0.003]], u0, u1, ys, 'glockBlack', 0.0008);
+  serrations(b, u0 + 0.008, ys + H * 0.48, H * 0.8, w, 6, 'glockBlack', 0.0052);
+  b.box(0.03, 0.013, w * 0.72, u0 + L * 0.53, ys + H - 0.0055, 'steel', w * 0.155, 0.001); // Patronenlager
+  // Kimme als weißer Winkel, Korn mit Punkt
+  b.box(0.008, 0.007, 0.017, u0 + 0.01, ys + H + 0.0025, 'glockBlack', 0, 0.001);
+  for (const x of [-1, 1]) b.box(0.0008, 0.0055, 0.0014, u0 + 0.0058, ys + H + 0.0033, 'dotW', x * 0.0045, 0.0003);
+  b.box(0.0008, 0.0014, 0.0104, u0 + 0.0058, ys + H + 0.0005, 'dotW', 0, 0.0003);
+  b.box(0.006, 0.006, 0.004, u1 - 0.012, ys + H + 0.0025, 'glockBlack', 0, 0.001);
+  b.box(0.0008, 0.0026, 0.0026, u1 - 0.0153, ys + H + 0.0035, 'dotW', 0, 0.0004);
+  b.tube(0.0068, u1 - 0.01, u1 + 0.0015, ys + H * 0.64, 'steel', 0, 14); muzzleHole(b, u1 + 0.0015, ys + H * 0.64);
+  b.tube(0.0042, u1 - 0.01, u1 + 0.001, ys + H * 0.22, 'poly', 0, 10); // Federführung
+  b.box(0.006, 0.004, 0.003, u0 + 0.022, ys + H * 0.3, 'steel', -w / 2 - 0.001, 0.001); // Feuerwahlhebel
+  // Rahmen mit eckigem Abzugsbügel
+  b.ext([[u0 + 0.004, fy + 0.002], [u1 - 0.004, fy + 0.002], [u1 - 0.004, fy - 0.011], [u0 + 0.084, fy - 0.012], [u0 + 0.082, fy - 0.034], [u0 + 0.078, fy - 0.037], [u0 + 0.036, fy - 0.034], [u0 + 0.034, fy - 0.01], [u0 + 0.004, fy - 0.008]], w * 0.95, 'poly', 0, 0.0015,
+    [[[u0 + 0.042, fy - 0.011], [u0 + 0.077, fy - 0.011], [u0 + 0.075, fy - 0.031], [u0 + 0.043, fy - 0.029]]]);
+  b.box(0.004, 0.016, 0.006, u0 + 0.054, fy - 0.018, 'poly', 0, 0.001, -0.3);
+  b.ext([[u0 + 0.038, fy - 0.005], [u0 + 0.035, fy - 0.03], [u0 + 0.039, fy - 0.036], [u0 + 0.032, fy - 0.045], [u0 + 0.036, fy - 0.054], [u0 + 0.029, fy - 0.063], [u0 + 0.033, fy - 0.072], [u0 + 0.027, fy - 0.1], [u0 - 0.013, fy - 0.1], [u0 - 0.017, fy - 0.075], [u0 - 0.006, fy - 0.03], [u0 - 0.012, fy + 0.0], [u0 + 0.004, fy + 0.002]], w * 1.1, 'poly', 0, 0.003);
+  b.box(0.045, 0.008, w * 1.16, u0 + 0.007, fy - 0.104, 'glockBlack', 0, 0.002);
+  return pistolAnchors(b, u0, fy, { muzzle: V(u1 + 0.012, ys + H * 0.64), eject: V(u0 + L * 0.53, ys + H, 0.01) });
+}
+
+// USP: hoher, oben abgeschrägter Schlitten, Schiene am Rahmen, großer Hahn, Schalldämpfer
+function usp(b, sil) {
+  const u0 = -0.047, L = 0.198, u1 = u0 + L, ys = 0.014, H = 0.036, w = 0.029, fy = ys - 0.002;
+  b.prism([[-w / 2, 0], [w / 2, 0], [w / 2, H * 0.6], [w / 2 - 0.0065, H], [-w / 2 + 0.0065, H], [-w / 2, H * 0.6]], u0, u1 - 0.03, ys, 'uspSteel', 0.0008);
+  // vorn schmaler abgesetzt
+  b.prism([[-w / 2 + 0.002, 0], [w / 2 - 0.002, 0], [w / 2 - 0.002, H * 0.55], [w / 2 - 0.0075, H - 0.002], [-w / 2 + 0.0075, H - 0.002], [-w / 2 + 0.002, H * 0.55]], u1 - 0.032, u1, ys, 'uspSteel', 0.0008);
+  serrations(b, u0 + 0.009, ys + H * 0.32, H * 0.5, w, 7, 'uspSteel', 0.005);
+  b.box(0.032, 0.012, w * 0.6, u0 + L * 0.5, ys + H - 0.0062, 'steel', w * 0.18, 0.001);
+  dotSights(b, u0 + 0.012, u1 - 0.038, ys + H, 'parker', 0.019);
+  const my = ys + H * 0.58;
+  b.tube(0.0076, u1 - 0.004, u1 + 0.011, my, 'steel', 0, 16); muzzleHole(b, u1 + 0.011, my);
+  if (!sil) for (let i = 0; i < 4; i++) b.tube(0.0081, u1 + 0.002 + i * 0.0024, u1 + 0.0032 + i * 0.0024, my, 'steel', 0, 14); // Gewinde
+  // kantiger Rahmen mit Montageschiene
+  b.ext([[u0 + 0.004, fy + 0.002], [u1 - 0.012, fy + 0.002], [u1 - 0.012, fy - 0.014], [u1 - 0.024, fy - 0.014], [u1 - 0.024, fy - 0.0105], [u1 - 0.032, fy - 0.0105], [u1 - 0.032, fy - 0.014], [u0 + 0.092, fy - 0.014], [u0 + 0.09, fy - 0.038], [u0 + 0.085, fy - 0.041], [u0 + 0.04, fy - 0.036], [u0 + 0.036, fy - 0.012], [u0 + 0.004, fy - 0.01]], w * 0.95, 'uspPoly', 0, 0.0015,
+    [[[u0 + 0.045, fy - 0.013], [u0 + 0.084, fy - 0.013], [u0 + 0.082, fy - 0.035], [u0 + 0.046, fy - 0.031]]]);
+  b.box(0.036, 0.003, w * 0.95 + 0.002, u1 - 0.034, fy - 0.004, 'uspPoly', 0, 0.001);
+  b.box(0.005, 0.018, 0.007, u0 + 0.057, fy - 0.02, 'steel', 0, 0.001, -0.3);
+  b.ext([[u0 + 0.04, fy - 0.005], [u0 + 0.034, fy - 0.098], [u0 + 0.03, fy - 0.106], [u0 - 0.013, fy - 0.103], [u0 - 0.012, fy - 0.06], [u0 - 0.002, fy - 0.022], [u0 - 0.014, fy - 0.004], [u0 - 0.006, fy + 0.002]], w * 1.1, 'uspPoly', 0, 0.004);
+  for (let i = 0; i < 9; i++) b.box(0.0022, 0.05, w * 1.1 + 0.0016, u0 - 0.004 + i * 0.0038, fy - 0.058, 'uspPoly', 0, 0.0006, -0.06); // Längsriffelung
+  b.box(0.05, 0.009, w * 1.14, u0 + 0.011, fy - 0.108, 'poly', 0, 0.002);
+  b.box(0.018, 0.007, 0.004, u0 + 0.03, fy - 0.003, 'steel', -w / 2 - 0.0015, 0.0015); // Sicherungshebel
+  b.box(0.022, 0.005, 0.004, u0 + 0.075, fy - 0.002, 'steel', -w / 2 - 0.0012, 0.0015); // Schlittenfang
+  b.box(0.007, 0.02, 0.009, u0 - 0.005, ys + H * 0.42, 'steel', 0, 0.002, 0.55); // Hahn
+  b.box(0.01, 0.005, 0.011, u0 - 0.011, ys + H * 0.62, 'steel', 0, 0.0015, 0.3);
+  let mu = u1 + 0.011;
+  if (sil) {
+    b.lathe([[mu - 0.008, 0], [mu - 0.008, 0.0125], [mu - 0.004, 0.0155], [mu + 0.016, 0.0155], [mu + 0.017, 0.0148], [mu + 0.019, 0.0148], [mu + 0.02, 0.0155], [mu + 0.128, 0.0155], [mu + 0.132, 0.0125], [mu + 0.132, 0]], my, 'glockBlack', 0, 24);
+    mu += 0.132; muzzleHole(b, mu, my, 0.0055);
+  }
+  return pistolAnchors(b, u0, fy, { grip: V(u0 + 0.013, fy - 0.047), muzzle: V(mu + 0.01, my), eject: V(u0 + L * 0.5, ys + H, 0.01) });
+}
+
+// P228: kurz und rundlich, grauer Schlitten mit Kuppe, geschwungener Bügel, Griffschalen mit Schrauben
+function p228(b) {
+  const u0 = -0.043, L = 0.166, u1 = u0 + L, ys = 0.014, H = 0.031, w = 0.0275, fy = ys - 0.002;
+  const dome = [[-w / 2, 0], [w / 2, 0], [w / 2, H * 0.52]];
+  for (let i = 1; i < 10; i++) { const a = i / 10 * Math.PI; dome.push([Math.cos(a) * w / 2, H * 0.52 + Math.sin(a) * H * 0.48]); }
+  dome.push([-w / 2, H * 0.52]);
+  b.prism(dome, u0, u1, ys, 'sigGrey', 0.0012);
+  serrations(b, u0 + 0.008, ys + H * 0.32, H * 0.5, w, 8, 'sigGrey', 0.0042);
+  b.box(0.028, 0.011, w * 0.6, u0 + L * 0.52, ys + H * 0.76, 'steel', w * 0.17, 0.002);
+  dotSights(b, u0 + 0.01, u1 - 0.013, ys + H - 0.0008, 'glockBlack', 0.016);
+  b.tube(0.0072, u1 - 0.008, u1 + 0.003, ys + H * 0.6, 'chrome', 0, 16); muzzleHole(b, u1 + 0.003, ys + H * 0.6);
+  // Leichtmetallrahmen, runder Bügel mit Haken
+  b.ext([[u0 + 0.002, fy + 0.002], [u1 - 0.006, fy + 0.002], [u1 - 0.009, fy - 0.01], [u0 + 0.09, fy - 0.013], [u0 + 0.087, fy - 0.026], [u0 + 0.089, fy - 0.034], [u0 + 0.08, fy - 0.037], [u0 + 0.066, fy - 0.0385], [u0 + 0.05, fy - 0.037], [u0 + 0.04, fy - 0.031], [u0 + 0.035, fy - 0.012], [u0 + 0.002, fy - 0.01]], w * 0.9, 'sigFrame', 0, 0.0016,
+    [[[u0 + 0.043, fy - 0.012], [u0 + 0.083, fy - 0.013], [u0 + 0.08, fy - 0.027], [u0 + 0.072, fy - 0.0325], [u0 + 0.058, fy - 0.033], [u0 + 0.048, fy - 0.028]]]);
+  b.box(0.0045, 0.018, 0.006, u0 + 0.06, fy - 0.019, 'chrome', 0, 0.0015, -0.35);
+  b.ext([[u0 + 0.037, fy - 0.005], [u0 + 0.031, fy - 0.04], [u0 + 0.03, fy - 0.088], [u0 - 0.011, fy - 0.09], [u0 - 0.014, fy - 0.062], [u0 - 0.004, fy - 0.026], [u0 - 0.013, fy - 0.002], [u0 - 0.004, fy + 0.002]], w * 0.98, 'sigFrame', 0, 0.003);
+  // schwarze gerundete Griffschalen + Schrauben
+  b.ext([[u0 + 0.027, fy - 0.014], [u0 + 0.025, fy - 0.084], [u0 - 0.008, fy - 0.085], [u0 - 0.01, fy - 0.062], [u0 + 0.001, fy - 0.026], [u0 + 0.004, fy - 0.014]], w * 1.2, 'rubber', 0, 0.005);
+  for (const [u, y] of [[0.015, -0.024], [0.004, -0.074]]) b.add(new THREE.CylinderGeometry(0.0028, 0.0028, w * 1.2 + 0.0016, 10).rotateZ(Math.PI / 2), 'chrome', 0, fy + y, -(u0 + u));
+  b.box(0.041, 0.006, w * 1.08, u0 + 0.0095, fy - 0.092, 'glockBlack', 0, 0.002);
+  b.box(0.01, 0.012, 0.004, u0 + 0.043, fy - 0.002, 'glockBlack', -w / 2 - 0.0008, 0.0015); // Entspannhebel
+  b.box(0.018, 0.004, 0.004, u0 + 0.028, fy + 0.0, 'glockBlack', -w / 2 - 0.0008, 0.0012);
+  b.add(new THREE.CylinderGeometry(0.0048, 0.0048, 0.007, 14).rotateZ(Math.PI / 2), 'sigGrey', 0, ys + H * 0.55, 0.0015 - u0 + 0.002); // Ringhahn
+  b.box(0.006, 0.013, 0.006, u0 - 0.001, ys + H * 0.3, 'sigGrey', 0, 0.0015, 0.4);
+  return pistolAnchors(b, u0, fy, { muzzle: V(u1 + 0.013, ys + H * 0.6), eject: V(u0 + L * 0.52, ys + H, 0.01) });
+}
+
+// Five-seveN: langer glatter Kunststoffschlitten, nach vorn abfallend, hohe Verstellkimme, durchgehender Rahmen
+function fiveseven(b) {
+  const u0 = -0.047, L = 0.21, u1 = u0 + L, ys = 0.014, H = 0.034, w = 0.0265, fy = ys - 0.002;
+  b.ext([[u0 + 0.003, ys], [u1 - 0.002, ys], [u1, ys + 0.007], [u1 - 0.004, ys + H * 0.7], [u1 - 0.022, ys + H * 0.88], [u0 + L * 0.5, ys + H * 0.97], [u0 + 0.012, ys + H], [u0, ys + H - 0.008]], w * 0.74, 'fnPoly', 0, 0.003);
+  b.ext([[u0 + 0.003, ys], [u1 - 0.002, ys], [u1, ys + 0.007], [u1 - 0.004, ys + H * 0.6], [u1 - 0.022, ys + H * 0.72], [u0 + 0.01, ys + H * 0.8], [u0, ys + H - 0.012]], w, 'fnPoly', 0, 0.0035);
+  serrations(b, u0 + 0.012, ys + H * 0.4, H * 0.52, w, 5, 'fnPoly', 0.0068, 0.35);
+  serrations(b, u1 - 0.052, ys + H * 0.36, H * 0.42, w, 4, 'fnPoly', 0.0068, 0.35);
+  b.box(0.04, 0.012, w * 0.5, u0 + L * 0.47, ys + H * 0.8, 'alloy', w * 0.24, 0.001);
+  // große Verstellkimme auf Sockel, hohes Korn
+  b.box(0.026, 0.006, 0.017, u0 + 0.02, ys + H + 0.001, 'glockBlack', 0, 0.0015);
+  dotSights(b, u0 + 0.014, u1 - 0.026, ys + H + 0.002, 'glockBlack', 0.021);
+  b.box(0.012, 0.008, 0.006, u1 - 0.026, ys + H * 0.92, 'glockBlack', 0, 0.001);
+  b.tube(0.006, u1 - 0.01, u1 + 0.004, ys + H * 0.5, 'alloy', 0, 14); muzzleHole(b, u1 + 0.004, ys + H * 0.5, 0.0032);
+  b.ext([[u0 + 0.002, fy + 0.002], [u1 - 0.008, fy + 0.002], [u1 - 0.014, fy - 0.013], [u0 + 0.112, fy - 0.0145], [u0 + 0.098, fy - 0.02], [u0 + 0.091, fy - 0.038], [u0 + 0.084, fy - 0.0415], [u0 + 0.045, fy - 0.038], [u0 + 0.036, fy - 0.014], [u0 + 0.002, fy - 0.01]], w * 1.02, 'fnFrame', 0, 0.0025,
+    [[[u0 + 0.046, fy - 0.013], [u0 + 0.09, fy - 0.014], [u0 + 0.083, fy - 0.035], [u0 + 0.05, fy - 0.033]]]);
+  b.box(0.0045, 0.018, 0.007, u0 + 0.061, fy - 0.021, 'fnPoly', 0, 0.0015, -0.2);
+  b.ext([[u0 + 0.04, fy - 0.005], [u0 + 0.034, fy - 0.1], [u0 + 0.03, fy - 0.109], [u0 - 0.014, fy - 0.107], [u0 - 0.013, fy - 0.07], [u0 - 0.006, fy - 0.03], [u0 - 0.017, fy - 0.004], [u0 - 0.006, fy + 0.002]], w * 1.12, 'fnFrame', 0, 0.0045);
+  for (let r = 0; r < 7; r++) b.box(0.032, 0.0045, w * 1.12 + 0.0018, u0 + 0.0125 - r * 0.0007, fy - 0.03 - r * 0.0095, 'fnPoly', 0, 0.001);
+  b.box(0.05, 0.007, w * 1.14, u0 + 0.009, fy - 0.111, 'glockBlack', 0, 0.002);
+  b.add(new THREE.CylinderGeometry(0.0045, 0.0045, w * 1.02 + 0.006, 14).rotateZ(Math.PI / 2), 'fnPoly', 0, fy - 0.005, -(u0 + 0.075)); // Sicherungsknopf vor dem Abzug
+  b.box(0.0024, 0.0024, w * 1.02 + 0.0066, u0 + 0.075, fy - 0.005, 'dotR', 0, 0.0005);
+  return pistolAnchors(b, u0, fy, { grip: V(u0 + 0.013, fy - 0.047), muzzle: V(u1 + 0.014, ys + H * 0.5), eject: V(u0 + L * 0.47, ys + H, 0.01) });
+}
+
+// Dual Elites: oben offener Schlitten mit freiliegendem Lauf, vernickelt, Holzgriffschalen
+function berettaStyle(b) {
+  const u0 = -0.047, L = 0.215, u1 = u0 + L, ys = 0.014, H = 0.031, w = 0.0275, fy = ys - 0.002, my = ys + H * 0.6;
+  // hinterer Block, zwei schmale Holme, Brücke vorn
+  b.prism([[-w / 2, 0], [w / 2, 0], [w / 2, H * 0.72], [w / 2 - 0.005, H], [-w / 2 + 0.005, H], [-w / 2, H * 0.72]], u0, u0 + 0.075, ys, 'nickel', 0.001);
+  for (const x of [-1, 1]) b.ext([[u0 + 0.07, ys], [u1 - 0.01, ys], [u1 - 0.01, ys + H * 0.6], [u1 - 0.03, ys + H * 0.44], [u0 + 0.095, ys + H * 0.44], [u0 + 0.07, ys + H * 0.8]], 0.0052, 'nickel', x * (w / 2 - 0.0026), 0.0008);
+  b.prism([[-w / 2, 0], [w / 2, 0], [w / 2, H * 0.62], [w / 2 - 0.006, H * 0.97], [-w / 2 + 0.006, H * 0.97], [-w / 2, H * 0.62]], u1 - 0.024, u1 - 0.008, ys, 'nickel', 0.001);
+  b.tube(0.0078, u0 + 0.07, u1 + 0.006, my, 'chrome', 0, 18); muzzleHole(b, u1 + 0.006, my);
+  b.box(0.05, 0.008, 0.013, u0 + 0.095, ys + 0.006, 'steel', 0, 0.001); // Verriegelung unter dem Lauf
+  serrations(b, u0 + 0.008, ys + H * 0.38, H * 0.6, w, 7, 'nickel', 0.0048);
+  dotSights(b, u0 + 0.01, u1 - 0.016, ys + H - 0.0006, 'glockBlack', 0.017, 'dotR');
+  for (const x of [-1, 1]) b.box(0.016, 0.005, 0.005, u0 + 0.018, ys + H * 0.6, 'steel', x * (w / 2 + 0.0018), 0.0015, -0.25); // Sicherungsflügel
+  b.ext([[u0 + 0.002, fy + 0.002], [u1 - 0.014, fy + 0.002], [u1 - 0.02, fy - 0.009], [u0 + 0.093, fy - 0.0125], [u0 + 0.092, fy - 0.03], [u0 + 0.095, fy - 0.037], [u0 + 0.086, fy - 0.039], [u0 + 0.052, fy - 0.0385], [u0 + 0.041, fy - 0.03], [u0 + 0.036, fy - 0.012], [u0 + 0.002, fy - 0.01]], w * 0.9, 'nickel', 0, 0.0016,
+    [[[u0 + 0.044, fy - 0.012], [u0 + 0.086, fy - 0.0125], [u0 + 0.0855, fy - 0.0325], [u0 + 0.055, fy - 0.033], [u0 + 0.047, fy - 0.027]]]);
+  b.box(0.0045, 0.018, 0.006, u0 + 0.061, fy - 0.02, 'steel', 0, 0.0015, -0.35);
+  b.ext([[u0 + 0.038, fy - 0.005], [u0 + 0.031, fy - 0.045], [u0 + 0.031, fy - 0.102], [u0 - 0.012, fy - 0.104], [u0 - 0.013, fy - 0.075], [u0 - 0.003, fy - 0.028], [u0 - 0.015, fy - 0.003], [u0 - 0.004, fy + 0.002]], w * 0.96, 'nickel', 0, 0.003);
+  b.ext([[u0 + 0.027, fy - 0.015], [u0 + 0.026, fy - 0.097], [u0 - 0.008, fy - 0.098], [u0 - 0.009, fy - 0.074], [u0 + 0.002, fy - 0.028], [u0 + 0.005, fy - 0.015]], w * 1.16, 'wood', 0, 0.004);
+  for (const [u, y] of [[0.016, -0.025], [0.004, -0.088]]) b.add(new THREE.CylinderGeometry(0.0028, 0.0028, w * 1.16 + 0.0016, 10).rotateZ(Math.PI / 2), 'brass', 0, fy + y, -(u0 + u));
+  b.add(new THREE.TorusGeometry(0.0042, 0.0018, 8, 16).rotateY(Math.PI / 2), 'steel', 0, ys + H * 0.66, -(u0 - 0.006)); // Ringhahn
+  b.box(0.006, 0.014, 0.006, u0 - 0.002, ys + H * 0.36, 'steel', 0, 0.0015, 0.45);
+  return pistolAnchors(b, u0, fy, { muzzle: V(u1 + 0.016, my), eject: V(u0 + L * 0.45, ys + H, 0.01) });
+}
+
+// Deagle: wuchtig, silbern, dreieckiger Querschnitt mit Laufschiene, schwarze Gummigriffe
 function deagle(b) {
-  const u0 = -0.05, L = 0.25, ys = 0.016, H = 0.04, w = 0.032;
-  const sl = b.sub('slide'); b.into(sl);
-  b.ext([[u0, ys], [u0 + L, ys], [u0 + L, ys + H - 0.004], [u0 + L - 0.012, ys + H], [u0 + 0.01, ys + H], [u0, ys + H - 0.01]], w, 'blued', 0, 0.002);
-  b.box(L * 0.8, 0.006, 0.012, u0 + L * 0.55, ys + H + 0.002, 'blued', 0, 0.001); // Laufrippe
-  for (let i = 0; i < 6; i++) b.box(0.003, H * 0.6, w + 0.0012, u0 + 0.008 + i * 0.007, ys + H * 0.5, 'blued', 0, 0.001);
-  b.box(0.04, 0.003, w + 0.002, u0 + L * 0.62, ys + 0.012, 'alloy', 0, 0.001); // Zierlinie
-  b.into();
-  b.tube(0.0085, u0 + L, u0 + L + 0.003, ys + H * 0.62, 'steel', 0, 12);
-  b.sights(u0 + 0.012, u0 + L - 0.01, ys + H + 0.004);
-  const fy = ys - 0.002;
-  b.ext([[u0 + 0.012, fy + 0.004], [u0 + L - 0.02, fy + 0.004], [u0 + L - 0.02, fy - 0.012], [u0 + 0.09, fy - 0.013], [u0 + 0.084, fy - 0.036], [u0 + 0.05, fy - 0.04], [u0 + 0.045, fy - 0.012], [u0 + 0.01, fy - 0.01]], w * 0.9, 'parker', 0, 0.0015,
-    [[[u0 + 0.053, fy - 0.012], [u0 + 0.082, fy - 0.012], [u0 + 0.078, fy - 0.033], [u0 + 0.055, fy - 0.035]]]);
-  b.box(0.005, 0.018, 0.006, u0 + 0.066, fy - 0.02, 'steel', 0, 0.001, -0.3);
-  b.ext([[u0 + 0.047, fy - 0.005], [u0 + 0.038, fy - 0.11], [u0 - 0.012, fy - 0.112], [u0 - 0.015, fy - 0.1], [u0 + 0.0, fy - 0.004]], w * 1.12, 'rubber', 0, 0.004);
-  for (let i = 0; i < 7; i++) b.box(0.036, 0.003, w * 1.12 + 0.002, u0 + 0.016 - i * 0.0027, fy - 0.022 - i * 0.012, 'rubber', 0, 0.001, -0.18);
-  b.box(0.008, 0.016, 0.01, u0 - 0.002, ys + H * 0.4, 'steel', 0, 0.002, 0.5);
-  return b.done({ grip: V(u0 + 0.016, fy - 0.047), fore: V(u0 + 0.01, fy - 0.065, -0.014), muzzle: V(u0 + L + 0.012, ys + H * 0.62), eject: V(u0 + L * 0.5, ys + H, 0.012), gripAngle: 0.25, foreKind: 'pistol', type: 'pistol' });
+  const u0 = -0.052, L = 0.262, u1 = u0 + L, ys = 0.016, H = 0.046, w = 0.034, fy = ys - 0.002;
+  const sec = (k, h) => [[-w / 2 * k, 0], [w / 2 * k, 0], [w / 2 * k, h * 0.42], [0.0075, h], [-0.0075, h], [-w / 2 * k, h * 0.42]];
+  // hinterer Verschluss (hoch), davor feststehender Lauf mit Absatz
+  b.prism(sec(1, H), u0, u0 + 0.112, ys, 'deagleSteel', 0.0012);
+  b.prism(sec(0.97, H - 0.002), u0 + 0.1135, u1, ys, 'deagleSteel', 0.0012);
+  b.box(0.0016, H * 0.8, w * 0.7, u0 + 0.1127, ys + H * 0.4, 'rubber', 0, 0.0005); // Fuge
+  b.box(L * 0.52, 0.005, 0.0105, u1 - L * 0.27, ys + H + 0.0015, 'deagleSteel', 0, 0.0008);
+  for (let i = 0; i < 12; i++) b.box(0.0035, 0.0025, 0.0125, u1 - 0.014 - i * 0.0105, ys + H + 0.0042, 'deagleSteel', 0, 0.0005); // Schienenstege
+  serrations(b, u0 + 0.009, ys + H * 0.24, H * 0.42, w, 8, 'deagleSteel', 0.0058);
+  b.box(0.044, 0.016, w * 0.42, u0 + 0.078, ys + H * 0.72, 'steel', w * 0.13, 0.002, 0);
+  dotSights(b, u0 + 0.014, u1 - 0.012, ys + H + 0.003, 'glockBlack', 0.021);
+  const my = ys + H * 0.5;
+  b.tube(0.0098, u1 - 0.004, u1 + 0.002, my, 'steel', 0, 18); muzzleHole(b, u1 + 0.002, my, 0.0072);
+  b.tube(0.0045, u1 - 0.004, u1 + 0.001, ys + 0.0065, 'steel', 0, 12);
+  for (const x of [-1, 1]) b.box(0.02, 0.008, 0.005, u0 + 0.018, ys + H * 0.34, 'steel', x * (w / 2 + 0.0018), 0.002, 0.2); // Sicherung
+  b.ext([[u0 + 0.004, fy + 0.002], [u1 - 0.03, fy + 0.002], [u1 - 0.036, fy - 0.013], [u0 + 0.104, fy - 0.0155], [u0 + 0.101, fy - 0.042], [u0 + 0.094, fy - 0.046], [u0 + 0.054, fy - 0.043], [u0 + 0.047, fy - 0.014], [u0 + 0.004, fy - 0.011]], w * 0.9, 'deagleSteel', 0, 0.002,
+    [[[u0 + 0.056, fy - 0.0145], [u0 + 0.095, fy - 0.0155], [u0 + 0.0925, fy - 0.0385], [u0 + 0.061, fy - 0.037]]]);
+  b.box(0.005, 0.021, 0.008, u0 + 0.071, fy - 0.023, 'steel', 0, 0.0015, -0.3);
+  b.ext([[u0 + 0.05, fy - 0.006], [u0 + 0.041, fy - 0.108], [u0 + 0.036, fy - 0.117], [u0 - 0.015, fy - 0.116], [u0 - 0.015, fy - 0.085], [u0 - 0.001, fy - 0.032], [u0 - 0.01, fy - 0.006], [u0, fy + 0.002]], w * 0.98, 'rubber', 0, 0.007);
+  for (let i = 0; i < 9; i++) b.box(0.036, 0.0028, w * 0.98 + 0.002, u0 + 0.018 - i * 0.0014, fy - 0.026 - i * 0.0088, 'rubber', 0, 0.001, -0.15);
+  b.add(new THREE.CylinderGeometry(0.0055, 0.0055, w * 0.98 + 0.0028, 16).rotateZ(Math.PI / 2), 'deagleSteel', 0, fy - 0.058, -(u0 + 0.015)); // Medaillon
+  b.box(0.052, 0.008, w * 1.12, u0 + 0.011, fy - 0.12, 'deagleSteel', 0, 0.002);
+  b.box(0.009, 0.022, 0.011, u0 - 0.004, ys + H * 0.34, 'steel', 0, 0.002, 0.5); // Hahn
+  return pistolAnchors(b, u0, fy, { grip: V(u0 + 0.017, fy - 0.05), fore: V(u0 + 0.011, fy - 0.066, -0.014), muzzle: V(u1 + 0.014, my), eject: V(u0 + 0.078, ys + H, 0.012), gripAngle: 0.25 });
 }
 
 // ---------------- Gewehre ----------------
@@ -741,15 +887,15 @@ function build(id, silenced) {
     case 'grenade': return grenade(b, id);
     case 'c4': return c4(b);
     case 'pistol':
-      if (id === 'glock') return pistol(b, { L: 0.186, H: 0.03, sl: 'blued', fr: 'poly', w: 0.025 });
-      if (id === 'usp') return pistol(b, { L: 0.2, H: 0.034, sl: 'blued', fr: 'poly', w: 0.027, sil: silenced, hammer: true });
-      if (id === 'p228') return pistol(b, { L: 0.18, H: 0.032, sl: 'blued', fr: 'parker', gripMat: 'poly', w: 0.026, hammer: true });
-      return pistol(b, { L: 0.2, H: 0.03, sl: 'alloy', fr: 'poly', w: 0.026 }); // Five-seveN
+      if (id === 'usp') return usp(b, silenced);
+      if (id === 'p228') return p228(b);
+      if (id === 'fiveseven') return fiveseven(b);
+      return glock(b);
     case 'deagle': return deagle(b);
     case 'elite': {
       const g = new THREE.Group();
-      const a = pistol(new GunBuilder(), { L: 0.21, H: 0.03, sl: 'alloy', fr: 'parker', gripMat: 'wood', w: 0.025, hammer: true });
-      const c = pistol(new GunBuilder(), { L: 0.21, H: 0.03, sl: 'alloy', fr: 'parker', gripMat: 'wood', w: 0.025, hammer: true });
+      const a = berettaStyle(new GunBuilder());
+      const c = berettaStyle(new GunBuilder());
       a.position.x = 0.09; c.position.x = -0.09;
       g.add(a, c);
       g.userData = { ...a.userData, grip: a.userData.grip.clone().add(a.position), fore: c.userData.grip.clone().add(c.position), muzzle: a.userData.muzzle.clone().add(a.position), muzzle2: c.userData.muzzle.clone().add(c.position), eject: a.userData.eject.clone().add(a.position), foreKind: 'dual', dual: c };
@@ -773,7 +919,7 @@ function build(id, silenced) {
     case 'g3': return g3like(b, false);
     case 'sg550': return g3like(b, true);
     case 'm249': return m249(b);
-    default: return pistol(b, {});
+    default: return glock(b);
   }
 }
 
@@ -794,16 +940,16 @@ export function buildGun(id, opts = {}) {
 
 // ---------------- Ego-Ansicht ----------------
 const ARMS = {
-  T: { sleeve: () => TX.fabric(0x4a4b33), glove: 0x3a3630, cuff: 0x2a2a24 },
-  CT: { sleeve: () => TX.fabric(0x1f2a3a), glove: 0x2a2c30, cuff: 0x101418 },
+  T: { sleeve: () => TX.fabric(0x4a4b33), glove: 0x3a3630, cuff: 0x34342a, tint: null },
+  CT: { sleeve: () => TX.fabric(0x1f2a3a), glove: 0x2a2c30, cuff: 0x20262e, tint: [1.55, 1.5, 1.4] },
 };
-function gloveMat(hex) { const t = TX.leather(hex); return new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.7, color: 0xb0b0b0 }); }
+function gloveMat(hex) { const t = TX.leather(hex); return new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.62, color: 0xffffff }); }
 
 // Faust um eine Griffachse (lokal +Y = Griffachse, Handrücken zeigt nach +X, Finger um die Vorderseite -Z)
 function makeFist(mat, mirror = 1, r = 0.017) {
   const g = new THREE.Group();
   const rb = (w, h, d, rad) => new RoundedBoxGeometry(w, h, d, 2, rad);
-  const add = (geo, x, y, z, rx = 0, ry = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x * mirror, y, z); m.rotation.set(rx, ry * mirror, rz * mirror); g.add(m); return m; };
+  const add = (geo, x, y, z, rx = 0, ry = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x * mirror, y, z); m.rotation.set(rx, ry * mirror, rz * mirror); m.userData.part = true; g.add(m); return m; };
   // Handrücken / Handteller
   add(rb(0.03, 0.086, 0.07, 0.012), r + 0.012, 0.0, 0.012, 0, 0.35, 0);
   // Fingerglieder (4) um die Vorderseite
@@ -816,10 +962,42 @@ function makeFist(mat, mirror = 1, r = 0.017) {
   // Daumen über die Oberseite zur linken Seite
   add(rb(0.02, 0.022, 0.05, 0.009), -r * 0.3, 0.05, 0.012, -0.4, -0.6, 0);
   add(rb(0.018, 0.02, 0.03, 0.008), -r - 0.004, 0.04, -0.012, -0.2, -0.2, 0);
+  bake(g);
   // Handgelenk/Stulpe
   g.scale.setScalar(0.9);
   g.userData.wrist = new THREE.Vector3((r + 0.022) * mirror, 0.07, 0.06);
   return g;
+}
+
+// Stoffärmel: Unterarm mit schräg laufenden Falten, die sich zum Bündchen hin stauchen
+let sleeveCache = null;
+function sleeveGeo(len) {
+  if (sleeveCache) return sleeveCache;
+  const g = new THREE.CylinderGeometry(1, 1, 1, 22, 34, true);
+  const p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    // 0 = Ellbogen, 1 = Handgelenk; dahinter runde Kappe
+    const t = (0.5 - p.getY(i)) * 1.14 - 0.14;
+    const a = Math.atan2(p.getZ(i), p.getX(i));
+    const env = Math.min(1, (1 - t) * 14);
+    const fold = Math.sin(t * 34 + Math.sin(a) * 1.7 + Math.sin(a * 2 + t * 9) * 0.8);
+    const bunch = 0.35 + 0.65 * t * t;
+    let r = 0.049 - 0.011 * t + 0.004 * Math.sin(Math.PI * Math.max(0, t));
+    const cap = t < 0 ? Math.sqrt(Math.max(0, 1 - (t / 0.14) ** 2)) : 1;
+    r += env * bunch * (Math.pow(fold * 0.5 + 0.5, 1.6) * 0.0062 - 0.002) + env * Math.sin(a * 3 + t * 6) * 0.0012;
+    r *= cap;
+    p.setXYZ(i, Math.cos(a) * r, -t * len, Math.sin(a) * r);
+    uv.setXY(i, uv.getX(i) * 2, t * 2.4);
+  }
+  g.computeVertexNormals();
+  // Naht: Normalen der ersten und letzten Spalte angleichen
+  const n = g.attributes.normal, v = new THREE.Vector3(), w = new THREE.Vector3();
+  for (let row = 0; row <= 34; row++) {
+    const i0 = row * 23, i1 = i0 + 22;
+    v.fromBufferAttribute(n, i0).add(w.fromBufferAttribute(n, i1)).normalize();
+    n.setXYZ(i0, v.x, v.y, v.z); n.setXYZ(i1, v.x, v.y, v.z);
+  }
+  return (sleeveCache = g);
 }
 
 function armChain(mat, cuffMat, upperLen, lowerLen) {
@@ -827,11 +1005,11 @@ function armChain(mat, cuffMat, upperLen, lowerLen) {
   const upper = new THREE.Group(); sh.add(upper);
   // Oberarm bleibt unsichtbar (liegt außerhalb des Bildes bzw. zu nah an der Kamera)
   const lower = new THREE.Group(); lower.position.y = -upperLen; upper.add(lower);
-  const lm = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.036, lowerLen, 14), mat); lm.position.y = -lowerLen / 2; lower.add(lm);
-  const ls = new THREE.Mesh(new THREE.SphereGeometry(0.047, 14, 10), mat); lower.add(ls);
-  // Ärmelfalten
-  for (let i = 0; i < 3; i++) { const f = new THREE.Mesh(new THREE.TorusGeometry(0.043 - i * 0.002, 0.005, 6, 16), mat); f.rotation.x = Math.PI / 2; f.position.y = -lowerLen * (0.25 + i * 0.12); lower.add(f); }
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.037, 0.035, 0.035, 14), cuffMat); cuff.position.y = -lowerLen + 0.02; lower.add(cuff);
+  const lm = new THREE.Mesh(sleeveGeo(lowerLen), mat); lower.add(lm);
+  // Bündchen mit Klettriegel
+  const prof = [[0.034, -0.02], [0.0385, -0.018], [0.04, -0.012], [0.04, 0.012], [0.0385, 0.018], [0.034, 0.02]].map(([x, y]) => new THREE.Vector2(x, y));
+  const cuff = new THREE.Mesh(new THREE.LatheGeometry(prof, 24), cuffMat); cuff.position.y = -lowerLen + 0.02; lower.add(cuff);
+  const strap = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.02, 0.008, 2, 0.003), cuffMat); strap.position.set(0, -lowerLen + 0.02, 0.041); lower.add(strap);
   return { sh, upper, lower, upperLen, lowerLen };
 }
 
@@ -915,11 +1093,13 @@ export class ViewModel {
     }
     const def = WEAPONS[id];
     const model = buildGun(id, { silenced: sil });
+    bake(model); // Einzelteile je Material zusammenfassen: wenige statt Dutzende Zeichenaufrufe (bewegliche Gruppen bleiben getrennt)
     const ud = model.userData;
     this.ud = ud; this.def = def; this.model = model;
     const look = ARMS[ent.team];
     const st = look.sleeve();
-    const sleeve = new THREE.MeshStandardMaterial({ map: st.map, normalMap: st.normalMap, roughness: 0.95 });
+    const sleeve = new THREE.MeshStandardMaterial({ map: st.map, normalMap: st.normalMap, roughness: 0.95, side: THREE.DoubleSide });
+    if (Array.isArray(look.tint)) sleeve.color.setRGB(...look.tint);
     const glove = gloveMat(look.glove);
     const cuffMat = new THREE.MeshStandardMaterial({ color: look.cuff, roughness: 0.9 });
     const g = new THREE.Group();
