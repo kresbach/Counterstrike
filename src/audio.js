@@ -64,14 +64,15 @@ const svf = (freq, q) => { // Zustandsfilter: liefert Tief-, Band- und Hochpass
   return (x) => { l += f * b; const h = x - l - q * b; b += f * h; return [l, b, h]; };
 };
 function shotBuffer(snd, silenced) {
-  const key = [snd.f, snd.d, snd.t, snd.v, silenced].join();
+  const key = [snd.f, snd.d, snd.t, snd.v, snd.p, silenced].join();
   let set = shotCache.get(key);
   if (!set) shotCache.set(key, set = []);
   if (set.length >= 3) return set[Math.floor(Math.random() * 3)];
   const sr = ctx.sampleRate, k = silenced ? 0.1 : Math.max(0, Math.min(1, (165 - snd.t) / 110)); // 0 Pistole … 1 Scharfschützengewehr
-  const n = Math.floor(sr * (silenced ? 0.16 : 0.3 + k * 0.35)), buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+  const pw = silenced ? 0 : snd.p || 0; // zusätzlicher Druck (Sturmgewehre)
+  const n = Math.floor(sr * (silenced ? 0.16 : 0.3 + k * 0.35 + pw * 0.12)), buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
   const v = 0.94 + Math.random() * 0.12; // kleine Abweichung je Variante
-  const blast = 0.00028 + k * 0.0005, crackD = 0.0055 + k * 0.005, bodyD = (0.026 + snd.d * 0.13) * v, tailD = 0.05 + k * 0.09;
+  const blast = 0.00028 + k * 0.0005, crackD = 0.0055 + k * 0.005, bodyD = (0.026 + snd.d * 0.13) * v * (1 + pw * 0.4), tailD = 0.05 + k * 0.09;
   const body = svf((700 + snd.f * 0.32) * v, 0.9), low = svf(330 + (1 - k) * 160, 0.8), tail = svf(1500 - k * 500, 1.1);
   const f0 = (snd.t || 140) * 1.5, f1 = (snd.t || 140) * 0.55;
   const boltAt = 0.042 + k * 0.012, modes = [[2350, 0.5], [3720, 0.35], [5480, 0.22]].map(([f, a]) => [f * v * 2 * Math.PI, a]);
@@ -85,17 +86,49 @@ function shotBuffer(snd, silenced) {
     } else {
       const u = t / blast;
       x = u < 14 ? (1 - u) * Math.exp(-u) * 2.2 : 0;                        // Druckstoß der Mündung
-      x += w * 2.4 * Math.exp(-t / crackD);                                 // scharfer Knall, volle Höhen
+      x += w * (2.4 + pw * 1.1) * Math.exp(-t / crackD);                                 // scharfer Knall, volle Höhen
       x += body(w2)[1] * 3 * Math.exp(-t / bodyD);                        // Körper in den Mitten
-      x += low(w)[0] * (1.0 + k * 0.9) * Math.exp(-t / (bodyD * 1.2));           // Wucht
+      x += low(w)[0] * (1.0 + k * 0.9 + pw * 0.7) * Math.exp(-t / (bodyD * 1.2));           // Wucht
       ph += 2 * Math.PI * (f1 + (f0 - f1) * Math.exp(-t / 0.022)) / sr;
-      x += Math.sin(ph) * (1.15 + k * 0.6) * Math.min(1, t / 0.0015) * Math.exp(-t / (0.036 + k * 0.04)); // Bassstoß
+      x += Math.sin(ph) * (1.15 + k * 0.6 + pw * 0.45) * Math.min(1, t / 0.0015) * Math.exp(-t / (0.036 + k * 0.04 + pw * 0.022)); // Bassstoß
       x = Math.tanh(x * 2.4);                                               // Übersteuerung wie bei einer echten Aufnahme
       x += tail(w2)[0] * (0.1 + k * 0.08) * Math.min(1, t / 0.02) * Math.exp(-t / tailD); // leises Ausrollen
     }
     const tb = t - (silenced ? 0.03 : boltAt);
     if (tb > 0 && tb < 0.05) { let m = w * 0.25 * Math.exp(-tb / 0.002); for (const [om, a] of modes) m += Math.sin(om * tb) * a * Math.exp(-tb / 0.006); x += m * (silenced ? 0.22 : 0.12); } // Verschluss
     d[i] = x * Math.min(1, (n - i) / (sr * 0.02));
+    peak = Math.max(peak, Math.abs(d[i]));
+  }
+  for (let i = 0; i < n; i++) d[i] *= 0.98 / peak;
+  set.push(buf);
+  return buf;
+}
+
+// ---------- Explosionsklang ----------
+// Ebenfalls vorberechnet: Druckwelle, greller Knall, grollender Körper, tiefer Bass, herabfallende Trümmer.
+const boomCache = {};
+function boomBuffer(big) {
+  const set = boomCache[big] || (boomCache[big] = []);
+  if (set.length >= 2) return set[Math.floor(Math.random() * 2)];
+  const sr = ctx.sampleRate, len = big ? 3.4 : 1.7, n = Math.floor(sr * len), buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+  const mid = svf(big ? 700 : 950, 0.9), low = svf(big ? 170 : 230, 0.7), deb = svf(3200, 0.6);
+  const bodyD = big ? 0.42 : 0.2, subD = big ? 0.6 : 0.28, rumD = big ? 0.85 : 0.4;
+  let ph = 0, peak = 0, grit = 0, wob = 1;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, w = Math.random() * 2 - 1, w2 = Math.random() * 2 - 1, u = t / (big ? 0.003 : 0.0018);
+    if (i % 1200 === 0) wob = 0.7 + Math.random() * 0.6; // unruhiges Grollen
+    let x = u < 14 ? (1 - u) * Math.exp(-u) * 4 : 0;
+    x += w * 3 * Math.exp(-t / (big ? 0.03 : 0.018));
+    x += mid(w2)[1] * 3.2 * Math.exp(-t / (bodyD * 0.55));
+    x += low(w)[0] * 4.5 * Math.exp(-t / bodyD);
+    ph += 2 * Math.PI * ((big ? 30 : 38) + (big ? 65 : 85) * Math.exp(-t / 0.07)) / sr;
+    x += Math.sin(ph) * 2 * Math.min(1, t / 0.002) * Math.exp(-t / subD);
+    x = Math.tanh(x * 1.7);
+    x += low(w2)[0] * 0.5 * wob * Math.min(1, t / 0.08) * Math.exp(-t / rumD);
+    if (t > 0.12 && Math.random() < (big ? 0.0011 : 0.0007)) grit = 0.4 + Math.random() * 0.6; // Trümmer
+    grit *= 0.997;
+    x += deb(w)[1] * grit * 0.22 * Math.exp(-t / (len * 0.35));
+    d[i] = x * Math.min(1, (n - i) / (sr * 0.2));
     peak = Math.max(peak, Math.abs(d[i]));
   }
   for (let i = 0; i < n; i++) d[i] *= 0.98 / peak;
@@ -261,7 +294,7 @@ export const Sound = {
     silenced = silenced || !snd.t; // Waffen mit festem Schalldämpfer
     const d = pos ? Math.hypot(pos.x - listener.x, (pos.y || 0) - listener.y, pos.z - listener.z) : 0;
     // Hall nur als Andeutung; mit der Entfernung etwas mehr
-    const o = silenced ? out(pos, 5, 0.42, 0.04, occl) : out(pos, 11, snd.v * 1.5, 0.1 + Math.min(0.22, d / 180), occl);
+    const o = silenced ? out(pos, 5, 0.42, 0.04, occl) : out(pos, 11, snd.v * (snd.p ? 2.1 : 1.5), 0.1 + Math.min(0.22, d / 180), occl);
     if (!o.node) return;
     const src = ctx.createBufferSource();
     src.buffer = shotBuffer(snd, silenced);
@@ -278,7 +311,8 @@ export const Sound = {
   prepareShots(list) {
     if (!ctx) return;
     const jobs = list.flatMap((s) => [0, 1, 2].flatMap(() => [[s, !s.t], ...(s.sil && s.t ? [[s, true]] : [])]));
-    const next = () => { const j = jobs.shift(); if (!j) return; shotBuffer(j[0], j[1]); setTimeout(next, 30); };
+    jobs.splice(6, 0, 'he', 'he', 'c4', 'c4');
+    const next = () => { const j = jobs.shift(); if (!j) return; if (typeof j === 'string') boomBuffer(j === 'c4'); else shotBuffer(j[0], j[1]); setTimeout(next, 30); };
     setTimeout(next, 200);
   },
   click(pos) { if (!ctx) return; const o = out(pos, 3, 0.5); tone(o.node, ctx.currentTime, 0.03, 1800, 'square', 0.3); },
@@ -427,11 +461,12 @@ export const Sound = {
   pin(pos) { if (!ctx) return; const o = out(pos, 3, 0.4); tone(o.node, ctx.currentTime, 0.05, 2200, 'square', 0.15); noise(o.node, ctx.currentTime + 0.05, 0.08, 'highpass', 3000, 1, 0.002, 0.3); },
   explosion(pos, big = false) {
     if (!ctx) return;
-    const o = out(pos, big ? 40 : 18, big ? 1.6 : 1.2, 1.1);
-    const t = ctx.currentTime;
-    noise(o.node, t, big ? 3 : 1.6, 'lowpass', big ? 500 : 800, 0.7, 0.005, 1, 80);
-    noise(o.node, t, 0.3, 'highpass', 1500, 0.5, 0.002, 0.5);
-    tone(o.node, t, big ? 1.5 : 0.8, 70, 'sine', 1, 25, 0.005);
+    const o = out(pos, big ? 45 : 22, big ? 3 : 2.4, 0.22);
+    if (!o.node) return;
+    const src = ctx.createBufferSource(), d = Math.hypot(pos.x - listener.x, pos.z - listener.z);
+    src.buffer = boomBuffer(big); src.playbackRate.value = 0.94 + Math.random() * 0.12;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.5; lp.frequency.value = Math.max(1400, 18000 * Math.exp(-d / 30));
+    src.connect(lp); lp.connect(o.node); src.start(); voice(src);
   },
   flashbang(pos) { if (!ctx) return; const o = out(pos, 15, 1.2, 0.8); const t = ctx.currentTime; noise(o.node, t, 0.5, 'highpass', 800, 0.6, 0.001, 1); tone(o.node, t, 0.3, 120, 'sine', 0.8, 40); },
   ringing(strength) {
