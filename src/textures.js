@@ -725,7 +725,8 @@ export function graffiti(text, color) {
   return cached('graf' + text, () => {
     const c = document.createElement('canvas'); c.width = 512; c.height = 256;
     const g = c.getContext('2d');
-    g.font = 'bold 120px Impact, "Arial Black", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    let fs = 120; do { g.font = `bold ${fs}px Impact, "Arial Black", sans-serif`; fs -= 4; } while (g.measureText(text).width > 480);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
     g.lineWidth = 10; g.strokeStyle = 'rgba(20,20,20,0.7)'; g.strokeText(text, 256, 128);
     g.fillStyle = color; g.fillText(text, 256, 128);
     g.globalCompositeOperation = 'destination-out';

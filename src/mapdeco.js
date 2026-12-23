@@ -30,6 +30,7 @@ export function decoMats(woodTex) {
     timber: std(0x6a4a34, 0.85, { map: woodTex.map, normalMap: woodTex.normalMap }),
     trim: std(S.trim, 0.7, { side: THREE.DoubleSide }),
     white: std(0xe6e2d8, 0.7),
+    plank: std(0x8a6a48, 0.7),
     slate: std(0x4c5058, 0.7),
     ice: std(0xcfe4f2, 0.12, { metalness: 0.1 }),
     brass: std(0xc09a48, 0.35, { metalness: 0.75 }),
@@ -211,7 +212,7 @@ export class MapDeco {
   tallProp(x, z, cx, cz) {
     if (MAP.id === 'bergdorf') {
       const rows = [[5, 0.2], [5, 0.58], [5, 0.96], [5, 1.34], [5, 1.72], [4, 2.06]];
-      for (const [n, y] of rows) for (let i = 0; i < n; i++) { const r = 0.185 + this.hsh(cx + i, cz, Math.round(y * 9)) * 0.02, o = (i - (n - 1) / 2) * 0.395; this.add('bark', cyl(r, r, 1.92, 8), x + o, y, z, 0, PI / 2); for (const s of [-1, 1]) this.add('wood', new THREE.CircleGeometry(r * 0.86, 8), x + o, y, z + s * 0.965, s > 0 ? 0 : PI); }
+      for (const [n, y] of rows) for (let i = 0; i < n; i++) { const r = 0.185 + this.hsh(cx + i, cz, Math.round(y * 9)) * 0.02, o = (i - (n - 1) / 2) * 0.395; this.add('bark', cyl(r, r, 1.92, 8), x + o, y, z, 0, PI / 2); for (const s of [-1, 1]) this.add('wood', new THREE.CircleGeometry(r * 0.86, 8), x + o, y, z + s * 0.98, s > 0 ? 0 : PI); }
       for (const a of [-1, 1]) for (const b of [-1, 1]) this.add('timber', box(0.09, 2.2, 0.09), x + a * 0.95, 1.1, z + b * 0.6);
       this.add('firSnow', box(1.7, 0.08, 1.8), x, 2.28, z);
     } else {
@@ -244,9 +245,10 @@ export class MapDeco {
     HOUSES.forEach(([hx, hz, hw, hh], i) => {
       const w = hw * CELL, d = hh * CELL, x = hx * CELL + w / 2, z = hz * CELL + d / 2;
       const iw = w - 4, id = d - 4;
-      this.add('timber', box(iw, 0.08, id), x, ATTIC_H + 0.05, z);
+      this.add('white', box(iw, 0.08, id), x, ATTIC_H + 0.05, z);
       for (let o = -iw / 2 + 0.6; o < iw / 2; o += 1.6) this.add('timber', box(0.18, 0.18, id), x + o, ATTIC_H - 0.06, z);
       this.add('concrete', box(iw + 0.2, 0.2, id + 0.2), x, HOUSE_H - 0.12, z);
+      for (let cz = hz; cz < hz + hh; cz++) for (let cx = hx; cx < hx + hw; cx++) if (roofAt(cx, cz) && atticAt(cx, cz)) for (let i = 0; i < 5; i++) this.add('plank', box(2, 0.02 + this.hsh(cz, i, 88) * 0.008, 0.385), cx * CELL + 1, DECK + 0.01, cz * CELL + 0.2 + i * 0.4); // Dielen
       // Lampen unten und oben (mittlere Zelle ohne Treppe suchen)
       let lx = x, lz = z;
       for (let cz = hz + 1; cz < hz + hh - 1; cz++) for (let cx = hx + 1; cx < hx + hw - 1; cx++) if (roofAt(cx, cz) && roofAt(cx - 1, cz) && roofAt(cx, cz + 1)) { lx = cx * CELL; lz = (cz + 1) * CELL; }
@@ -254,7 +256,7 @@ export class MapDeco {
         this.add('cable', cyl(0.01, 0.01, 0.45, 4), lx, y - 0.22, lz); this.add('iron', cone(0.24, 0.16, 12), lx, y - 0.45, lz); this.add('lamp', new THREE.SphereGeometry(0.07, 8, 6), lx, y - 0.54, lz);
       }
       this.lights.unshift({ pos: new THREE.Vector3(lx, ATTIC_H - 0.8, lz), color: 0xffc080, intensity: 10, dist: 12 });
-      if (this.S.floor) for (const y of [0.012, DECK + 0.012]) this.add(this.S.floor, new THREE.PlaneGeometry(2.6, 1.7), lx, y, lz, 0, -PI / 2);
+      if (this.S.floor) for (const y of [0.012, DECK + 0.032]) this.add(this.S.floor, new THREE.PlaneGeometry(2.6, 1.7), lx, y, lz, 0, -PI / 2);
       const rk = this.S.roofKey, alongX = w >= d;
       if (this.S.roof === 'gable') {
         this.add(rk, gable(alongX ? w : d, alongX ? d : w, 2.4), x, HOUSE_H + 0.06, z, alongX ? 0 : PI / 2);

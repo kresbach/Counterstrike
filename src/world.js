@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CELL } from './config.js';
-import { W, H, cellAt, cellH, SITES, roofAt, ROOF_H, MAP, PLATFORM, ceilAt, ladderTo, atticAt } from './map.js';
+import { W, H, cellAt, cellH, SITES, roofAt, ROOF_H, MAP, PLATFORM, ceilAt, ladderTo, atticAt, HOUSE_H } from './map.js';
 import { MapDeco, decoMats, farWindowTex, style } from './mapdeco.js';
 import * as TX from './textures.js';
 import { weather } from './realism.js';
@@ -152,6 +152,8 @@ const THEMES = {
   // Bahnhof: Klinker, Asphalt, Gleisschotter, Waggons
   bahnhof: { pv: 20, ground: 'asphalt', noDrift: true, noAwning: true, outer: 0x8a8884, brick: true, wagons: true, hills: 0x7c7e78 },
 };
+// weiße Ersatztextur: Farbe kommt nur vom Material (die Verwitterung braucht eine Textur)
+const plainTex = () => { const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
 let TH = THEMES.wueste;
 let MD = null; // Kartencharakter (mapdeco.js)
 
@@ -223,7 +225,7 @@ export function buildWorld(scene, quality) {
   if (mats.balF) weather(mats.balF, 'ground', P(TX.ballast(), 0.03));
   // Schnee: Pflaster und Platten mit leichtem Schneeschleier
   if (TH.firs) { mats.cobF.color.set(0xe4e8ec); mats.flagF.color.set(0xe0e4e8); }
-  if (style().door) for (const k of ['door', 'doorV']) { mats[k].map = null; mats[k].color.set(style().door); }
+  if (style().door) for (const k of ['door', 'doorV']) { mats[k].map = plainTex(); mats[k].color.set(style().door); }
   if (TH.brick) { mats.cobF.color.set(0xaeb2b4); mats.flagF.color.set(0xb4b2ac); }
   weather(mats.wood, 'generic', P(T.crate[1], 0.012));
   for (const k of ['burlap', 'bark', 'pot', 'tile']) weather(mats[k], 'generic');
@@ -331,6 +333,7 @@ export function buildWorld(scene, quality) {
       const wallNb = [];
       for (let d = 0; d < 4; d++) { const f = faceFrame(cx, cz, d); if (isWallCh(cellAt(...f.nb))) wallNb.push(H0(...f.nb)); }
       if (wallNb.length) topH = Math.max(ceil + 0.8, Math.min(...wallNb));
+      if (atticAt(cx, cz)) topH = HOUSE_H;
       const pk2 = plasterKey(cx, cz);
       const sill = ch === 'G' || ch === 'H' ? 1.0 : ch === 'W' || ch === 'N' ? cellH(cx, cz) : 0;
       const upper = ch === 'W' || ch === 'N';
@@ -1155,6 +1158,10 @@ function buildCables(deco) {
       while (a < 8 && !isWallCh(cellAt(cx - dx * (a + 1), cz - dz * (a + 1)))) a++;
       while (b < 8 && !isWallCh(cellAt(cx + dx * (b + 1), cz + dz * (b + 1)))) b++;
       if (a >= 8 || b >= 8 || a + b < 1) continue;
+      // keine Kabel durch Häuser und über Laufstege
+      let inside = false;
+      for (let k = -a - 1; k <= b + 1; k++) if (atticAt(cx + dx * k, cz + dz * k) || roofAt(cx + dx * k, cz + dz * k)) inside = true;
+      if (inside) continue;
       const pA = [(cx - dx * a) * CELL + (dx ? 0 : 1), (cz - dz * a) * CELL + (dz ? 0 : 1)];
       const pB = [(cx + dx * (b + 1)) * CELL + (dx ? 0 : 1), (cz + dz * (b + 1)) * CELL + (dz ? 0 : 1)];
       const hA = cellH(cx - dx * (a + 1), cz - dz * (a + 1)), hB = cellH(cx + dx * (b + 1), cz + dz * (b + 1));

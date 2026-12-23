@@ -889,7 +889,8 @@ export function loadMap(id) {
     // Blöcke unterschiedlich hoch (wirkt wie einzelne Häuser)
     if (ch === '#') hgt = 6 + [0, 1.5, 3, 1.5, 4.5, 0][Math.floor(hsh(Math.floor((x + 1) / 4), Math.floor((z + 2) / 5)) * 6)];
     if (ch === 'D') hgt = 6;
-    if (attic[z * W + x] && ch === '#') hgt = HOUSE_H;
+    if (attic[z * W + x] && (ch === '#' || ch === 'D')) hgt = HOUSE_H;
+    else if (ch === '#') for (let q = 0; q < 9; q++) { const nx = x + (q % 3) - 1, nz = z + Math.floor(q / 3) - 1; if (nx >= 0 && nz >= 0 && nx < W && nz < H && attic[nz * W + nx]) { hgt = Math.max(hgt, HOUSE_H); break; } }
     cellHeight[z * W + x] = hgt;
     ceilHeight[z * W + x] = CEIL[ch] || 0;
     baseGrid[z * W + x] = ch;
