@@ -343,6 +343,7 @@ async function startGame(forceGL = false) {
   starting = true;
   saveOpts();
   Sound.init(); Sound.setVolume(opts.volume); Voice.setVolume(opts.volume); Voice.setEnabled(opts.voice !== 0);
+  Sound.prepareShots(Object.values(WEAPONS).filter((w) => w.snd).map((w) => (w.silencer ? { ...w.snd, sil: true } : w.snd)));
   if (game) { game.dispose(); game.hud.show(false); game = null; }
   const load = $('loading');
   if (!texturesReady) {

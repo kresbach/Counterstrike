@@ -12,11 +12,12 @@ function ensure() {
   master = ctx.createGain();
   master.gain.value = volume;
   const comp = ctx.createDynamicsCompressor();
-  comp.threshold.value = -14; comp.ratio.value = 6;
+  // nur Spitzen abfangen: langsamer Einsatz lässt den Knall durch, kurzes Loslassen verhindert Pumpen
+  comp.threshold.value = -9; comp.knee.value = 6; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.09;
   master.connect(comp); comp.connect(ctx.destination);
   // Hall: drei Räume (offen, Gasse, innen), überblendet nach der Umgebung des Hörers
   reverbIn = ctx.createGain(); reverbIn.gain.value = 1;
-  const pre = ctx.createBiquadFilter(); pre.type = 'lowpass'; pre.frequency.value = 3800;
+  const pre = ctx.createBiquadFilter(); pre.type = 'lowpass'; pre.frequency.value = 6500;
   reverbIn.connect(pre);
   for (const [k, cfg] of Object.entries(ROOMS)) {
     const cv = ctx.createConvolver(); cv.buffer = impulse(cfg);
@@ -32,9 +33,9 @@ function ensure() {
 
 // Impulsantworten: Nachhall (Rauschen mit exponentiellem Abklingen) + diskrete Echos
 const ROOMS = {
-  open: { len: 2.2, decay: 3.2, level: 0.32, echoes: [[0.21, 0.35], [0.47, 0.22], [0.9, 0.12]], early: 0.25 },
-  narrow: { len: 1.6, decay: 4.2, level: 0.5, echoes: [[0.035, 0.6], [0.07, 0.45], [0.11, 0.3], [0.16, 0.2]], early: 0.6 },
-  indoor: { len: 1.1, decay: 5.5, level: 0.75, echoes: [[0.012, 0.7], [0.025, 0.55], [0.04, 0.4]], early: 0.9 },
+  open: { len: 0.9, decay: 7.5, level: 0.32, echoes: [[0.13, 0.16], [0.24, 0.08]], early: 0.3 },
+  narrow: { len: 0.7, decay: 9, level: 0.5, echoes: [[0.03, 0.4], [0.06, 0.25], [0.1, 0.14]], early: 0.7 },
+  indoor: { len: 0.55, decay: 11, level: 0.75, echoes: [[0.009, 0.6], [0.019, 0.45], [0.032, 0.3]], early: 1 },
 };
 function impulse(c) {
   const sr = ctx.sampleRate, n = Math.floor(sr * c.len);
@@ -52,6 +53,54 @@ function impulse(c) {
     }
   }
   return b;
+}
+
+// ---------- Schussklang ----------
+// Jeder Schuss wird einmal vorberechnet (je Waffe drei Varianten) und dann nur noch abgespielt:
+// Druckstoß + breitbandiger Knall + kurzer Körper + Bassstoß + Verschluss + leises Ausrollen.
+const shotCache = new Map();
+const svf = (freq, q) => { // Zustandsfilter: liefert Tief-, Band- und Hochpass
+  const f = 2 * Math.sin(Math.PI * Math.min(0.16, freq / ctx.sampleRate)); let l = 0, b = 0;
+  return (x) => { l += f * b; const h = x - l - q * b; b += f * h; return [l, b, h]; };
+};
+function shotBuffer(snd, silenced) {
+  const key = [snd.f, snd.d, snd.t, snd.v, silenced].join();
+  let set = shotCache.get(key);
+  if (!set) shotCache.set(key, set = []);
+  if (set.length >= 3) return set[Math.floor(Math.random() * 3)];
+  const sr = ctx.sampleRate, k = silenced ? 0.1 : Math.max(0, Math.min(1, (165 - snd.t) / 110)); // 0 Pistole … 1 Scharfschützengewehr
+  const n = Math.floor(sr * (silenced ? 0.16 : 0.3 + k * 0.35)), buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+  const v = 0.94 + Math.random() * 0.12; // kleine Abweichung je Variante
+  const blast = 0.00028 + k * 0.0005, crackD = 0.0045 + k * 0.004, bodyD = (0.02 + snd.d * 0.11) * v, tailD = 0.05 + k * 0.09;
+  const body = svf((700 + snd.f * 0.32) * v, 0.9), low = svf(330 + (1 - k) * 160, 0.8), tail = svf(1500 - k * 500, 1.1);
+  const f0 = (snd.t || 140) * 1.5, f1 = (snd.t || 140) * 0.55;
+  const boltAt = 0.042 + k * 0.012, modes = [[2350, 0.5], [3720, 0.35], [5480, 0.22]].map(([f, a]) => [f * v * 2 * Math.PI, a]);
+  let ph = 0, peak = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, w = Math.random() * 2 - 1, w2 = Math.random() * 2 - 1;
+    let x;
+    if (silenced) {
+      const b = body(w);
+      x = b[1] * 1.1 * Math.exp(-t / 0.014) + b[2] * 0.35 * Math.exp(-t / 0.005) + low(w2)[0] * 0.9 * Math.exp(-t / 0.018);
+    } else {
+      const u = t / blast;
+      x = u < 14 ? (1 - u) * Math.exp(-u) * 2.2 : 0;                        // Druckstoß der Mündung
+      x += w * 2.1 * Math.exp(-t / crackD);                                 // scharfer Knall, volle Höhen
+      x += body(w2)[1] * 1.9 * Math.exp(-t / bodyD);                        // Körper in den Mitten
+      x += low(w)[0] * (0.65 + k) * Math.exp(-t / (bodyD * 1.1));           // Wucht
+      ph += 2 * Math.PI * (f1 + (f0 - f1) * Math.exp(-t / 0.018)) / sr;
+      x += Math.sin(ph) * (0.7 + k * 0.5) * Math.exp(-t / (0.028 + k * 0.03)); // Bassstoß
+      x = Math.tanh(x * 1.5);                                               // Übersteuerung wie bei einer echten Aufnahme
+      x += tail(w2)[0] * (0.1 + k * 0.08) * Math.min(1, t / 0.02) * Math.exp(-t / tailD); // leises Ausrollen
+    }
+    const tb = t - (silenced ? 0.03 : boltAt);
+    if (tb > 0 && tb < 0.05) { let m = w * 0.25 * Math.exp(-tb / 0.002); for (const [om, a] of modes) m += Math.sin(om * tb) * a * Math.exp(-tb / 0.006); x += m * (silenced ? 0.22 : 0.12); } // Verschluss
+    d[i] = x * Math.min(1, (n - i) / (sr * 0.02));
+    peak = Math.max(peak, Math.abs(d[i]));
+  }
+  for (let i = 0; i < n; i++) d[i] *= 0.98 / peak;
+  set.push(buf);
+  return buf;
 }
 
 function spatial(pos, ref = 8) {
@@ -209,21 +258,28 @@ export const Sound = {
 
   shot(snd, pos, silenced = false, occl = false) {
     if (!ctx) return;
-    const t = ctx.currentTime;
-    if (silenced) {
-      const o = out(pos, 5, 0.5, 0.15, occl);
-      if (o.gain < 0.01) return;
-      noise(o.node, t, 0.09, 'bandpass', 2500, 1.2, 0.002, 0.8);
-      noise(o.node, t, 0.05, 'highpass', 5000, 0.7, 0.001, 0.3);
-      return;
-    }
-    const o = out(pos, 9, snd.v, 0.9, occl);
+    silenced = silenced || !snd.t; // Waffen mit festem Schalldämpfer
+    const d = pos ? Math.hypot(pos.x - listener.x, (pos.y || 0) - listener.y, pos.z - listener.z) : 0;
+    // Hall nur als Andeutung; mit der Entfernung etwas mehr
+    const o = silenced ? out(pos, 5, 0.42, 0.04, occl) : out(pos, 11, snd.v * 0.8, 0.1 + Math.min(0.22, d / 180), occl);
     if (!o.node) return;
-    // Entfernte und verdeckte Schüsse dumpfer
-    const far = Math.max(0.25, o.gain) * (occl ? 0.45 : 1);
-    noise(o.node, t, snd.d, 'lowpass', snd.f * (0.5 + far * 0.5), 0.8, 0.001, 1);
-    noise(o.node, t, snd.d * 0.4, 'highpass', 3000, 0.5, 0.001, 0.35 * far);
-    if (snd.t) tone(o.node, t, 0.12, snd.t * 1.8, 'sine', 0.9, snd.t * 0.5, 0.001);
+    const src = ctx.createBufferSource();
+    src.buffer = shotBuffer(snd, silenced);
+    src.playbackRate.value = 0.97 + Math.random() * 0.06;
+    // Luft schluckt Höhen erst auf Entfernung, Wände deutlich
+    const cut = (occl ? 1700 : 20000) * Math.exp(-d / 55);
+    if (cut < 15000) {
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.5; lp.frequency.value = Math.max(occl ? 700 : 2600, cut);
+      src.connect(lp); lp.connect(o.node);
+    } else src.connect(o.node);
+    src.start(); voice(src);
+  },
+  // Schussklänge aller Waffen nach und nach im Leerlauf berechnen, damit der erste Schuss nicht stockt
+  prepareShots(list) {
+    if (!ctx) return;
+    const jobs = list.flatMap((s) => [0, 1, 2].flatMap(() => [[s, !s.t], ...(s.sil && s.t ? [[s, true]] : [])]));
+    const next = () => { const j = jobs.shift(); if (!j) return; shotBuffer(j[0], j[1]); setTimeout(next, 30); };
+    setTimeout(next, 200);
   },
   click(pos) { if (!ctx) return; const o = out(pos, 3, 0.5); tone(o.node, ctx.currentTime, 0.03, 1800, 'square', 0.3); },
   reload(pos, dur) {
