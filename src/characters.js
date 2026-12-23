@@ -330,11 +330,23 @@ function skinBake(root, skip, key) {
   caster.bind(skeleton, BIND_ID);
   return meshes;
 }
-// Vereinfachte Dreiecksliste für die Ferne: Ecken in 2,2-cm-Zellen zusammenlegen, gleiche Puffer
+// Gelenk mit dem größten Gewicht: nur Ecken desselben Körperteils dürfen verschmelzen
+// (in der Ruhepose liegen die Arme am Rumpf an, sonst entstünden dort Fäden)
+function mainBone(a, w, i) { let b = 0; for (let q = 1; q < 4; q++) if (w[i * 4 + q] > w[i * 4 + b]) b = q; return a[i * 4 + b]; }
+// Vereinfachte Dreiecksliste für die Ferne: Ecken in 2,2-cm-Zellen zusammenlegen (Kopf feiner), gleiche Puffer
 function farIndex(g) {
-  const C = 0.022, p = g.attributes.position.array, uv = g.attributes.uv.array, ix = g.index.array, n = p.length / 3, id = new Uint32Array(n), cell = new Map(), out = [];
+  const a = g.attributes.skinIndex.array, w = g.attributes.skinWeight.array, p = g.attributes.position.array, uv = g.attributes.uv.array, ix = g.index.array, n = p.length / 3, id = new Uint32Array(n), cell = new Map(), out = [];
+  // Nahtecken (gleicher Ort, andere Texturseite) und Augen bleiben unverändert: keine Risse, Pupillen bleiben sichtbar
+  const pin = new Uint8Array(n), at = new Map();
   for (let i = 0; i < n; i++) {
-    const k = (Math.round(p[i * 3] / C) + 90) + 200 * ((Math.round(p[i * 3 + 1] / C) + 20) + 200 * ((Math.round(p[i * 3 + 2] / C) + 90) + 200 * (Math.floor(uv[i * 2] * 1.5) & 7)));
+    const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2], k = x.toFixed(5) + ',' + y.toFixed(5) + ',' + z.toFixed(5), o = at.get(k);
+    if (o === undefined) at.set(k, i); else if (Math.abs(uv[i * 2] - uv[o * 2]) > 0.4) pin[i] = pin[o] = 1;
+    if (Math.hypot(Math.abs(x) - BM.EYE.x, y - 1.6 - BM.EYE.y, z - BM.EYE.z) < 0.0145) pin[i] = 1;
+  }
+  for (let i = 0; i < n; i++) {
+    if (pin[i]) { id[i] = i; continue; }
+    const head = p[i * 3 + 1] > 1.58, C = head ? 0.011 : 0.022;
+    const k = (Math.round(p[i * 3] / C) + 100) + 256 * ((Math.round(p[i * 3 + 1] / C) + 20) + 256 * ((Math.round(p[i * 3 + 2] / C) + 100) + 256 * ((Math.floor(uv[i * 2] * 1.5) & 7) + 8 * mainBone(a, w, i))));
     const v = cell.get(k);
     if (v === undefined) { cell.set(k, i); id[i] = i; } else id[i] = v;
   }
@@ -351,7 +363,7 @@ function shadowGeometry(geos) {
   for (const g of geos) {
     const p = g.attributes.position.array, a = g.attributes.skinIndex.array, w = g.attributes.skinWeight.array, n = p.length / 3, id = new Uint32Array(n);
     for (let i = 0; i < n; i++) {
-      const k = (Math.round(p[i * 3] / C) + 60) + 128 * ((Math.round(p[i * 3 + 1] / C) + 20) + 128 * (Math.round(p[i * 3 + 2] / C) + 60));
+      const k = (Math.round(p[i * 3] / C) + 60) + 128 * ((Math.round(p[i * 3 + 1] / C) + 20) + 128 * (Math.round(p[i * 3 + 2] / C) + 60 + 128 * mainBone(a, w, i)));
       let v = cell.get(k);
       if (v === undefined) {
         cell.set(k, v = pos.length / 3); pos.push(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
