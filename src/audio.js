@@ -13,7 +13,7 @@ function ensure() {
   master.gain.value = volume;
   const comp = ctx.createDynamicsCompressor();
   // nur Spitzen abfangen: langsamer Einsatz lässt den Knall durch, kurzes Loslassen verhindert Pumpen
-  comp.threshold.value = -9; comp.knee.value = 6; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.09;
+  comp.threshold.value = -8; comp.knee.value = 6; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.09;
   master.connect(comp); comp.connect(ctx.destination);
   // Hall: drei Räume (offen, Gasse, innen), überblendet nach der Umgebung des Hörers
   reverbIn = ctx.createGain(); reverbIn.gain.value = 1;
@@ -71,7 +71,7 @@ function shotBuffer(snd, silenced) {
   const sr = ctx.sampleRate, k = silenced ? 0.1 : Math.max(0, Math.min(1, (165 - snd.t) / 110)); // 0 Pistole … 1 Scharfschützengewehr
   const n = Math.floor(sr * (silenced ? 0.16 : 0.3 + k * 0.35)), buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
   const v = 0.94 + Math.random() * 0.12; // kleine Abweichung je Variante
-  const blast = 0.00028 + k * 0.0005, crackD = 0.0045 + k * 0.004, bodyD = (0.02 + snd.d * 0.11) * v, tailD = 0.05 + k * 0.09;
+  const blast = 0.00028 + k * 0.0005, crackD = 0.0055 + k * 0.005, bodyD = (0.026 + snd.d * 0.13) * v, tailD = 0.05 + k * 0.09;
   const body = svf((700 + snd.f * 0.32) * v, 0.9), low = svf(330 + (1 - k) * 160, 0.8), tail = svf(1500 - k * 500, 1.1);
   const f0 = (snd.t || 140) * 1.5, f1 = (snd.t || 140) * 0.55;
   const boltAt = 0.042 + k * 0.012, modes = [[2350, 0.5], [3720, 0.35], [5480, 0.22]].map(([f, a]) => [f * v * 2 * Math.PI, a]);
@@ -85,12 +85,12 @@ function shotBuffer(snd, silenced) {
     } else {
       const u = t / blast;
       x = u < 14 ? (1 - u) * Math.exp(-u) * 2.2 : 0;                        // Druckstoß der Mündung
-      x += w * 2.1 * Math.exp(-t / crackD);                                 // scharfer Knall, volle Höhen
-      x += body(w2)[1] * 1.9 * Math.exp(-t / bodyD);                        // Körper in den Mitten
-      x += low(w)[0] * (0.65 + k) * Math.exp(-t / (bodyD * 1.1));           // Wucht
-      ph += 2 * Math.PI * (f1 + (f0 - f1) * Math.exp(-t / 0.018)) / sr;
-      x += Math.sin(ph) * (0.7 + k * 0.5) * Math.exp(-t / (0.028 + k * 0.03)); // Bassstoß
-      x = Math.tanh(x * 1.5);                                               // Übersteuerung wie bei einer echten Aufnahme
+      x += w * 2.4 * Math.exp(-t / crackD);                                 // scharfer Knall, volle Höhen
+      x += body(w2)[1] * 3 * Math.exp(-t / bodyD);                        // Körper in den Mitten
+      x += low(w)[0] * (1.0 + k * 0.9) * Math.exp(-t / (bodyD * 1.2));           // Wucht
+      ph += 2 * Math.PI * (f1 + (f0 - f1) * Math.exp(-t / 0.022)) / sr;
+      x += Math.sin(ph) * (1.15 + k * 0.6) * Math.min(1, t / 0.0015) * Math.exp(-t / (0.036 + k * 0.04)); // Bassstoß
+      x = Math.tanh(x * 2.4);                                               // Übersteuerung wie bei einer echten Aufnahme
       x += tail(w2)[0] * (0.1 + k * 0.08) * Math.min(1, t / 0.02) * Math.exp(-t / tailD); // leises Ausrollen
     }
     const tb = t - (silenced ? 0.03 : boltAt);
@@ -261,7 +261,7 @@ export const Sound = {
     silenced = silenced || !snd.t; // Waffen mit festem Schalldämpfer
     const d = pos ? Math.hypot(pos.x - listener.x, (pos.y || 0) - listener.y, pos.z - listener.z) : 0;
     // Hall nur als Andeutung; mit der Entfernung etwas mehr
-    const o = silenced ? out(pos, 5, 0.42, 0.04, occl) : out(pos, 11, snd.v * 0.8, 0.1 + Math.min(0.22, d / 180), occl);
+    const o = silenced ? out(pos, 5, 0.42, 0.04, occl) : out(pos, 11, snd.v * 1.5, 0.1 + Math.min(0.22, d / 180), occl);
     if (!o.node) return;
     const src = ctx.createBufferSource();
     src.buffer = shotBuffer(snd, silenced);
