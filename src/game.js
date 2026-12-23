@@ -7,7 +7,7 @@ import {
 import { WEAPONS, EQUIP, newGun } from './weapons.js';
 import { Entity } from './entity.js';
 import { BotBrain } from './bot.js';
-import { createCharacter } from './characters.js';
+import { createCharacter, setGpuShadow, SHADOW_LAYER } from './characters.js';
 import { Tactics } from './tactics.js';
 import { BotMemory } from './memory.js';
 import { t, addTexts } from './i18n.js';
@@ -71,6 +71,12 @@ export class Game {
     this.scene.environment = makeEnvironment(this.renderer);
     this.scene.environmentIntensity = 0.55;
     this.lights = createLights(this.scene, Q);
+    setGpuShadow(this.gpu);
+    if (this.gpu) {
+      // three.js kopiert vor jedem Schattendurchgang die Ebenen der Hauptkamera; die Schattenkörper-Ebene muss dabei erhalten bleiben
+      const ly = this.lights.sun.shadow.camera.layers, bit = 1 << SHADOW_LAYER; let m = 1;
+      Object.defineProperty(ly, 'mask', { get: () => m | bit, set: (v) => { m = v; } });
+    }
     this.lights.follow(new THREE.Vector3(60, 0, 64));
     this.world = buildWorld(this.scene, Q) || {};
     this.props = new Props(this, this.scene);
@@ -1573,7 +1579,8 @@ export class Game {
       const far = d2 > 3600;
       // Schatten nur für nahe Figuren (spart je Figur ~50 Draw-Calls im Schattendurchgang)
       const sh = d2 < 484;
-      if (e0.model.shadowOn !== sh) { e0.model.shadowOn = sh; e0.model.root.traverse((o) => { if (o.isMesh) o.castShadow = sh; }); }
+      if (e0.model.shadowOn !== sh) { e0.model.shadowOn = sh; e0.model.root.traverse((o) => { if (o.isMesh && !o.userData.noCast) o.castShadow = sh; }); }
+      e0.model.setDetail(Math.sqrt(d2) * Math.tan(cam.fov * Math.PI / 360) / 0.77);
       if (!far || (this.frameNo + e0.id) % 2 === 0) e0.model.update(e, far ? dt * 2 : dt, this.now);
       // Ego-Sicht: die eigene bzw. beobachtete Figur nie zeichnen, ebenso Figuren direkt an der Kamera
       // (sonst ragen deren Waffe und Hände neben der Ego-Waffe ins Bild)
