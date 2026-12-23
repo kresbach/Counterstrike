@@ -1,7 +1,7 @@
 // Bot-KI: Wahrnehmung, Zielen, Kampf, Ziele (Bombe legen/entschärfen), Wegfindung.
 import * as THREE from 'three';
 import { DIFFICULTY, CELL } from './config.js';
-import { findPath, SITES, siteAt, T_HOLDS, CT_HOLDS, lineOfSight, walkLineClear, roofAt } from './map.js';
+import { findPath, SITES, siteAt, T_HOLDS, CT_HOLDS, lineOfSight, walkLineClear, roofAt, MAP } from './map.js';
 
 const tmp = new THREE.Vector3();
 const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
@@ -211,10 +211,12 @@ export class BotBrain {
       g.spotted.set(best.id, now);
       if (best !== this.target || !this.targetVisible) {
         if (best !== this.target || now - this.lastSeenTime > 1.2) {
-          this.reactAt = now + this.sk.reaction * rand(0.75, 1.35) + Math.min(0.3, bestD / 150);
+          // Wer als Verteidiger seinen Posten hält, ist auf den Winkel vorbereitet (Stärke je Karte: Balance)
+          const h = e.team === 'CT' && g.bomb.state !== 'planted' && this.hold && Math.hypot(e.pos.x - this.hold.pos.x, e.pos.z - this.hold.pos.z) < 8;
+          this.reactAt = now + this.sk.reaction * rand(0.75, 1.35) * (h ? MAP.guard || 1 : 1) + Math.min(0.3, bestD / 150);
           this.spotTime = now;
           this.aimHead = Math.random() < this.sk.head;
-          const er = this.sk.error;
+          const er = this.sk.error * (h ? 0.5 + (MAP.guard || 1) / 2 : 1);
           this.aimErr.set(rand(-er, er), rand(-er * 0.6, er * 0.6), rand(-er, er));
           this.burstLen = bestD > 22 ? 3 : bestD > 10 ? 6 : 30;
         }

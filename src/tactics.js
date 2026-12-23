@@ -133,7 +133,9 @@ export class Tactics {
       for (const site of ['A', 'B']) {
         const here = recent.filter((s) => this.nearSite(s.pos) === site);
         const ids = new Set(here.map((s) => s.id));
-        if (ids.size >= 2 || here.some((s) => s.carrier)) { this.rotate(site, here); break; }
+        // ein gefallener Kamerad am Platz zählt wie eine zweite Sichtung
+        const lost = here.length && g.entities.some((e) => e.team === 'CT' && !e.alive && this.nearSite(e.pos) === site);
+        if (ids.size >= 2 || lost || here.some((s) => s.carrier)) { this.rotate(site, here); break; }
       }
     }
   }
