@@ -213,6 +213,11 @@ export const sleeve = (rolled) => once('sleeve' + rolled, () => meshSDF((x, y, z
   d -= low * 0.007 * crease(y * 190 + Math.sin(a * 2 + 1));
   return smax(d, 0.925 - y, 0.008);
 }, [0.09, 0.88, -0.11], [0.31, 1.57, 0.11], 0.017, () => [0.2, 0, 1, 0.3]));
+// Armbinde um den Oberarm, leicht gerafft
+export const armband = () => once('armband', () => meshSDF((x, y, z) => {
+  const a = Math.atan2(x - 0.2, -z);
+  return smax(armBase(x, y, z) - 0.0195 - 0.0016 * Math.sin(y * 210 + 2 * Math.sin(a * 2)), Math.abs(y - 1.315 - 0.004 * Math.sin(a)) - 0.036, 0.006);
+}, [0.09, 1.25, -0.11], [0.31, 1.38, 0.11], 0.0125, () => [0.2, 0, 1, 0.3], (x, y, z) => Math.hypot(x - 0.2, z) > 0.035));
 export const forearm = () => once('forearm', () => meshSDF((x, y, z) => smax(smax(armBase(x, y, z), 0.89 - y, 0.004), y - 1.15, 0.004),
   [0.12, 0.86, -0.08], [0.28, 1.18, 0.08], 0.0125, () => [0.2, 0, 1, 0.25]));
 

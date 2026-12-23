@@ -40,6 +40,7 @@ const M = {
   eye: () => colMat('eye', { color: 0xb9aea4, roughness: 0.22 }),
   iris: (hex) => colMat('iris' + hex, { color: hex, roughness: 0.15 }),
   face: (V) => { const k = 'face' + V.skin + (V.beard || 0) + (V.head || ''); if (!mcache.has(k)) mcache.set(k, new THREE.MeshStandardMaterial({ map: faceTexture(V), roughness: 0.56 })); return mcache.get(k); },
+  band: () => colMat('band', { color: 0xc01810, roughness: 0.85 }),
   metal: () => colMat('cmetal', { color: 0x3a3a3c, roughness: 0.4, metalness: 0.8 }),
   patch: (text) => { const k = 'patch' + text; if (!mcache.has(k)) mcache.set(k, new THREE.MeshStandardMaterial({ map: TX.patchTexture(text), roughness: 0.9 })); return mcache.get(k); },
   c4: () => colMat('c4', { color: 0xd8d2bc, roughness: 0.8 }),
@@ -592,6 +593,7 @@ export function createCharacter(team, seed = 0) {
   for (const side of [-1, 1]) {
     const w = BM.weights.arm(B, side), get = (k, g) => (side > 0 ? g : BM.mirrored(k, g));
     soft(get('sleeve' + rolled, BM.sleeve(rolled)), top, w);
+    if (team === 'T') soft(get('armband', BM.armband()), M.band(), w); // Erkennungszeichen
     if (rolled) soft(get('forearm', BM.forearm()), skin, w);
   }
 
