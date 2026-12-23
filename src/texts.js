@@ -51,6 +51,12 @@ const PH = {
   'Brückengasse': 'Bridge alley', 'Waldweg': 'Forest path', 'Holzlager': 'Lumber yard', 'B-Zugang': 'B entrance', 'Kapellenweg': 'Chapel path', 'Friedhofsweg': 'Cemetery path',
   'T-Spawn (Busdepot)': 'T spawn (bus depot)', 'CT-Spawn (Vorplatz)': 'CT spawn (station square)', 'Ladestraße': 'Loading road', 'Weg zur Ladestraße': 'Way to loading road',
   'Unterführung': 'Underpass', 'Gleisfeld': 'Rail yard', 'Stellwerk': 'Signal box', 'Hallentor': 'Hall gate', 'Bahnhofstraße': 'Station street',
+  'Pfarrhaus': 'Rectory', 'Kirchplatz': 'Church square', 'Kirchhof': 'Churchyard', 'Gartenweg': 'Garden path', 'Gasthof': 'Inn', 'Bauernhaus': 'Farmhouse',
+  'Sägewerk': 'Sawmill', 'Osttor': 'East gate', 'Westtor': 'West gate', 'Hängebrücke': 'Rope bridge', 'Tempelkammer': 'Temple chamber', 'Ruinenfeld': 'Ruins', 'Opferhof': 'Offering court',
+  'Nordufer': 'North bank', 'Südufer': 'South bank', 'Karawanserei': 'Caravanserai', 'Winzerhaus': "Winemaker's house", 'Kontrollhaus': 'Control house', 'Kranbrücke': 'Crane bridge',
+  'T-Spawn (Karawanenhof)': 'T spawn (caravan yard)', 'CT-Spawn (Kommandantur)': 'CT spawn (headquarters)', 'Wehrgang': 'Battlement', 'Ostmauer': 'East wall', 'Wachhaus': 'Guardhouse',
+  'Basar': 'Bazaar', 'Kaserne': 'Barracks', 'Basargasse': 'Bazaar alley', 'Torhalle': 'Gate hall', 'Westhof': 'West yard', 'Westmauer': 'West wall', 'Zwinger': 'Bailey', 'Südgang': 'South passage',
+  'Postamt': 'Post office', 'Postgasse': 'Post alley', 'Taxistand': 'Taxi rank', 'Gleisbrücke': 'Footbridge', 'Lagerbüro': 'Warehouse office', 'Weichengasse': 'Switch alley', 'Ladehof': 'Loading yard',
   'Westgleis': 'West track', 'Busbahnhof': 'Bus station', 'Postweg': 'Post path', 'Nordeingang': 'North entrance', 'Zufahrt': 'Driveway', 'Platz A': 'Site A', 'Platz B': 'Site B', 'Bombenplatz A': 'Bombsite A', 'Bombenplatz B': 'Bombsite B',
 };
 

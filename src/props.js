@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import * as TX from './textures.js';
 import { CELL, PLAYER_R } from './config.js';
+import { style } from './mapdeco.js';
 import { W, H, cellAt, cellH, setCell, resetCells, baseCell, ceilAt } from './map.js';
 import { Sound } from './audio.js';
 
@@ -24,6 +25,7 @@ export class Props {
       iron: new THREE.MeshStandardMaterial({ color: 0x6a6c6a, roughness: 0.45, metalness: 0.75 }),
       handle: new THREE.MeshStandardMaterial({ color: 0xb89a5a, roughness: 0.3, metalness: 0.9 }),
     };
+    if (style().door) { this.mats.door.map = null; this.mats.door.color.set(style().door); }
     this.shardMat = new THREE.MeshStandardMaterial({ color: 0xc8e0e8, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.7 });
     this.chipMat = new THREE.MeshStandardMaterial({ color: 0x8a6a42, roughness: 0.9 });
     this.metalChip = new THREE.MeshStandardMaterial({ color: 0x5a5c5a, roughness: 0.5, metalness: 0.7 });

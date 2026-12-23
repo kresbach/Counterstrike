@@ -1,5 +1,6 @@
 // Einstieg: Menü, Eingabe, Spielschleife.
 import { Game } from './game.js';
+import { MAP, cellH } from './map.js';
 import { Sound } from './audio.js';
 import { warmGuns } from './guns.js';
 import { preload } from './textures.js';
@@ -370,7 +371,7 @@ async function startGame(forceGL = false) {
     $('loadtxt').textContent = t('loadShader');
     if (gpu) await game.prewarmAsync(); else await game.prewarmGL();
   } finally { load.classList.add('hidden'); starting = false; setTimeout(() => setStorePaused(false), 5000); }
-  window.__game = game;
+  window.__game = game; game.mapInfo = { MAP, cellH };
   game.onRequestLock = requestLock;
   game.onGpuFail = (reason) => {
     // WebGPU liefert kein brauchbares Bild: merken und sofort mit WebGL neu starten

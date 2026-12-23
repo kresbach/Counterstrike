@@ -1,7 +1,7 @@
 // Bot-KI: Wahrnehmung, Zielen, Kampf, Ziele (Bombe legen/entschärfen), Wegfindung.
 import * as THREE from 'three';
 import { DIFFICULTY, CELL } from './config.js';
-import { findPath, SITES, siteAt, T_HOLDS, CT_HOLDS, lineOfSight, walkLineClear } from './map.js';
+import { findPath, SITES, siteAt, T_HOLDS, CT_HOLDS, lineOfSight, walkLineClear, roofAt } from './map.js';
 
 const tmp = new THREE.Vector3();
 const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
@@ -358,7 +358,7 @@ export class BotBrain {
       }
     } else {
       if (bomb.state === 'planted') {
-        const d = Math.hypot(e.pos.x - bomb.pos.x, e.pos.z - bomb.pos.z);
+        const d = Math.hypot(e.pos.x - bomb.pos.x, e.pos.z - bomb.pos.z) + (Math.abs(e.pos.y - bomb.pos.y) > 1.9 ? 4 : 0);
         if (g.defuserBot === e || !g.defuserBot) {
           g.defuserBot = e;
           goal = bomb.pos; stopDist = 0.4;
@@ -392,7 +392,8 @@ export class BotBrain {
     if (e.team === 'T' && bomb.state !== 'planted' && g.roundTimeLeft() < 35 && this.waypoints.length > 1) this.waypoints = this.waypoints.slice(-1);
 
     if (!goal) { inp.f = 0; inp.s = 0; return; }
-    const d = Math.hypot(e.pos.x - goal.x, e.pos.z - goal.z);
+    // Ziel im anderen Stockwerk zählt nicht als erreicht
+    const d = Math.hypot(e.pos.x - goal.x, e.pos.z - goal.z) + (Math.abs(e.pos.y - (goal.y || 0)) > 1.9 && (goal.y > 1.9 || roofAt(Math.floor(e.pos.x / CELL), Math.floor(e.pos.z / CELL))) ? 4 : 0);
     if (this.waypoints.length && goal === this.waypoints[0] && d < 2.2) {
       // Sammelpunkt vor dem Platz: warten, bis das Team bereit ist
       if (goal.stage && !g.tactics.goT()) {
@@ -427,12 +428,12 @@ export class BotBrain {
 
   navigate(goal) {
     const e = this.e, now = this.g.now;
-    if (!this.path || !this.pathGoal || Math.hypot(this.pathGoal.x - goal.x, this.pathGoal.z - goal.z) > 0.5 || now > this.repathAt) {
-      this.path = findPath(e.pos.x, e.pos.z, goal.x, goal.z) || [goal];
-      this.pathIdx = 0; this.pathGoal = { x: goal.x, z: goal.z }; this.repathAt = now + 4;
+    if (!this.path || !this.pathGoal || Math.hypot(this.pathGoal.x - goal.x, this.pathGoal.z - goal.z) > 0.5 || this.pathGoal.y !== goal.y && Math.abs((this.pathGoal.y || 0) - (goal.y || 0)) > 1.5 || now > this.repathAt) {
+      this.path = findPath(e.pos.x, e.pos.z, goal.x, goal.z, e.pos.y, goal.y) || [goal];
+      this.pathIdx = 0; this.pathGoal = { x: goal.x, z: goal.z, y: goal.y }; this.repathAt = now + 4;
     }
     let n = this.path[this.pathIdx];
-    while (n && Math.hypot(n.x - e.pos.x, n.z - e.pos.z) < 0.7 && this.pathIdx < this.path.length - 1) n = this.path[++this.pathIdx];
+    while (n && Math.hypot(n.x - e.pos.x, n.z - e.pos.z) < 0.7 && !(n.y !== undefined && Math.abs(n.y - e.pos.y) > 1.2) && this.pathIdx < this.path.length - 1) n = this.path[++this.pathIdx];
     if (!n) return;
     // Kurven weich schneiden: Punkt ~2,5 m voraus auf dem Pfad anpeilen, wenn frei begehbar
     let target = n;
@@ -443,7 +444,7 @@ export class BotBrain {
       const ax = n.x - e.pos.x, az = n.z - e.pos.z, bx = nx.x - n.x, bz = nx.z - n.z;
       const lb = Math.hypot(bx, bz) || 1;
       const rem = 2.5 - dn;
-      const la = { x: n.x + (bx / lb) * Math.min(rem, lb), z: n.z + (bz / lb) * Math.min(rem, lb) };
+      const la = { y: n.y === nx.y ? n.y : undefined, x: n.x + (bx / lb) * Math.min(rem, lb), z: n.z + (bz / lb) * Math.min(rem, lb) };
       if (walkLineClear(e.pos, la)) target = la;
       // scharfe Ecke: etwas langsamer werden
       const cosA = (ax * bx + az * bz) / ((Math.hypot(ax, az) || 1) * lb);

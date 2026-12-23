@@ -347,9 +347,16 @@ export class Entity {
     const tol = this.onGround || this.onLadder ? STEP : 0.05;
     const x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL);
     const z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
+    // Stufe hoch zählt mit: sonst steigt man unter einer Platte auf und steckt mit dem Kopf darin fest
+    let y2 = y;
+    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
+      const h = cellH(cx, cz);
+      if (h > y + tol) return true;
+      if (h > y2) y2 = h;
+    }
+    y = y2;
     const top = y + this.height();
     for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
-      if (cellH(cx, cz) > y + tol) return true;
       const c = ceilAt(cx, cz);
       if (c > 0 && top > c) return true;
       // Brückenplatte: von der Seite nicht durchlaufbar, darunter und darauf frei

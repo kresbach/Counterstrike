@@ -149,7 +149,70 @@ function tone(dest, t0, dur, freq, type = 'sine', peak = 0.5, endFreq = null, at
   voice(o);
 }
 
+// ---------- Umgebungsklang je Karte ----------
+// Grundrauschen: [Filtertyp, Frequenz, Güte, Lautstärke, Schwankung je Sekunde, Schwankungstiefe]
+const AMB = {
+  oase: { bed: [['lowpass', 420, 0.6, 0.05, 0.09, 0.6]], ev: ['cricket', 'chirp', 'chime'] },
+  altstadt: { bed: [['lowpass', 520, 0.5, 0.075, 0.13, 0.85], ['bandpass', 1800, 0.5, 0.012, 0.13, 0.9]], ev: ['gull', 'gull', 'bell', 'chirp'] },
+  borgo: { bed: [['lowpass', 380, 0.6, 0.04, 0.08, 0.6], ['bandpass', 4600, 9, 0.014, 11, 0.9]], ev: ['chirp', 'chirp', 'bell'] },
+  tempel: { bed: [['bandpass', 900, 0.5, 0.05, 0.3, 0.2], ['bandpass', 5200, 12, 0.012, 7, 0.9]], ev: ['parrot', 'chirp', 'frog', 'parrot'] },
+  werft: { bed: [['lowpass', 180, 0.8, 0.09, 0.2, 0.2], ['lowpass', 600, 0.5, 0.04, 0.14, 0.85]], ev: ['gull', 'horn', 'clank', 'clank'] },
+  zitadelle: { bed: [['bandpass', 500, 0.7, 0.07, 0.11, 0.85]], ev: ['hawk', 'chime', 'cricket'] },
+  bergdorf: { bed: [['bandpass', 620, 2.5, 0.07, 0.1, 0.85], ['lowpass', 240, 0.6, 0.05, 0.07, 0.5]], ev: ['crow', 'crow', 'bell', 'cowbell'] },
+  bahnhof: { bed: [['lowpass', 260, 0.6, 0.08, 0.06, 0.3]], ev: ['gong', 'clank', 'chirp'] },
+};
+const EVENTS = {
+  chirp: (o, t) => { const f = 2600 + Math.random() * 1400, n = 2 + Math.floor(Math.random() * 4); for (let i = 0; i < n; i++) tone(o, t + i * 0.13, 0.08, f + (i % 2) * 400, 'sine', 0.25, f * 1.25, 0.01); },
+  cricket: (o, t) => { for (let k = 0; k < 3; k++) for (let i = 0; i < 4; i++) tone(o, t + k * 0.5 + i * 0.045, 0.03, 4400, 'sine', 0.12, null, 0.004); },
+  chime: (o, t) => { for (let i = 0; i < 4; i++) tone(o, t + i * 0.22 + Math.random() * 0.1, 0.9, [1318, 1568, 1760, 2093][Math.floor(Math.random() * 4)], 'sine', 0.08, null, 0.004); },
+  gull: (o, t) => { const n = 2 + Math.floor(Math.random() * 3); for (let i = 0; i < n; i++) { const s = t + i * 0.42; tone(o, s, 0.32, 1250, 'sawtooth', 0.07, 780, 0.04); tone(o, s, 0.32, 1900, 'triangle', 0.14, 1150, 0.04); } },
+  crow: (o, t) => { for (let i = 0; i < 3; i++) { tone(o, t + i * 0.4, 0.24, 520, 'sawtooth', 0.14, 400, 0.03); noise(o, t + i * 0.4, 0.22, 'bandpass', 1300, 2, 0.03, 0.3); } },
+  parrot: (o, t) => { for (let i = 0; i < 3; i++) { tone(o, t + i * 0.25, 0.18, 1500 + Math.random() * 600, 'sawtooth', 0.09, 2300, 0.02); noise(o, t + i * 0.25, 0.16, 'bandpass', 2400, 3, 0.02, 0.2); } },
+  frog: (o, t) => { for (let i = 0; i < 4; i++) tone(o, t + i * 0.2, 0.12, 210, 'square', 0.08, 160, 0.01); },
+  hawk: (o, t) => tone(o, t, 0.95, 2700, 'sawtooth', 0.06, 1500, 0.05),
+  bell: (o, t) => { for (let i = 0; i < 3; i++) for (const [m, v] of [[1, 0.3], [2.4, 0.14], [3.76, 0.07], [0.5, 0.18]]) tone(o, t + i * 1.7, 2.6 / Math.sqrt(m), 392 * m, 'sine', v, null, 0.005); },
+  cowbell: (o, t) => { for (let i = 0; i < 4; i++) { tone(o, t + i * 0.45 + Math.random() * 0.15, 0.28, 640, 'triangle', 0.16, null, 0.002); tone(o, t + i * 0.45, 0.2, 960, 'square', 0.03, null, 0.002); } },
+  horn: (o, t) => { for (const f of [92, 116]) tone(o, t, 2.6, f, 'sawtooth', 0.16, f * 0.98, 0.25); },
+  clank: (o, t) => { for (let i = 0; i < 2; i++) { tone(o, t + i * 0.3, 0.5, 740, 'triangle', 0.16, 700, 0.002); tone(o, t + i * 0.3, 0.3, 1930, 'square', 0.03, null, 0.002); noise(o, t + i * 0.3, 0.06, 'bandpass', 2600, 2, 0.001, 0.3); } },
+  gong: (o, t) => [523, 659, 784].forEach((f, i) => { tone(o, t + i * 0.42, 1.1, f, 'sine', 0.16, null, 0.01); tone(o, t + i * 0.42, 0.7, f * 2, 'sine', 0.04, null, 0.01); }),
+};
+let amb = null;
+
 export const Sound = {
+  // Umgebungsklang: wird jedes Bild aufgerufen; bleibt der Aufruf aus (Pause, Menü), blendet er aus
+  ambient(map, now) {
+    if (!ctx || !AMB[map]) return;
+    const t = ctx.currentTime;
+    if (!amb || amb.map !== map) {
+      if (amb) for (const n of amb.nodes) { try { n.stop(); } catch { /* schon beendet */ } }
+      const g = ctx.createGain(); g.gain.value = 0; g.connect(master);
+      amb = { map, g, nodes: [], next: now + 5, at: -1 };
+      for (const [type, f, q, v, lf, dep] of AMB[map].bed) {
+        const s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true; s.playbackRate.value = 0.7;
+        const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+        const vg = ctx.createGain(); vg.gain.value = v * (1 - dep / 2);
+        const lfo = ctx.createOscillator(); lfo.frequency.value = lf; const lg = ctx.createGain(); lg.gain.value = v * dep / 2;
+        lfo.connect(lg); lg.connect(vg.gain); s.connect(fl); fl.connect(vg); vg.connect(g); s.start(); lfo.start(); amb.nodes.push(s, lfo);
+      }
+    }
+    if (t - amb.at < 0.25 && t >= amb.at) return;
+    amb.at = t;
+    const p = amb.g.gain; p.cancelScheduledValues(t); p.setTargetAtTime(1, t, 0.4); p.setTargetAtTime(0, t + 0.6, 0.2);
+    if (now > amb.next || amb.next - now > 60) {
+      const L = AMB[map].ev, k = L[Math.floor(Math.random() * L.length)], a = Math.random() * 6.28, d = 24 + Math.random() * 26;
+      amb.next = now + 7 + Math.random() * 13;
+      const o = out({ x: listener.x + Math.cos(a) * d, y: 8, z: listener.z + Math.sin(a) * d }, 16, 0.4, 0.5);
+      if (o.node) EVENTS[k](o.node, t + 0.02);
+    }
+  },
+  // Zug auf der Hochbahn: anschwellendes Rollen mit Schienenstößen
+  train(pos) {
+    if (!ctx) return;
+    const t = ctx.currentTime, o = out(pos, 26, 0.5, 0.4);
+    if (!o.node) return;
+    noise(o.node, t, 13, 'lowpass', 340, 0.8, 6, 0.9); noise(o.node, t, 12, 'bandpass', 1500, 1, 6.5, 0.12);
+    for (let i = 0; i < 9; i++) for (const k of [0, 0.13]) noise(o.node, t + 3 + i * 0.8 + k, 0.07, 'lowpass', 700, 1, 0.003, 0.55 * (1 - Math.abs(i - 4) / 6));
+  },
   init() { ensure(); if (ctx && ctx.state === 'suspended') ctx.resume(); },
   setVolume(v) { volume = v; if (master) master.gain.value = v; },
   setListener(x, y, z, yaw) { listener.x = x; listener.y = y; listener.z = z; listener.yaw = yaw; },

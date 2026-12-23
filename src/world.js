@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CELL } from './config.js';
-import { W, H, cellAt, cellH, SITES, roofAt, ROOF_H, MAP, PLATFORM, ceilAt, ladderTo } from './map.js';
+import { W, H, cellAt, cellH, SITES, roofAt, ROOF_H, MAP, PLATFORM, ceilAt, ladderTo, atticAt } from './map.js';
+import { MapDeco, decoMats, farWindowTex, style } from './mapdeco.js';
 import * as TX from './textures.js';
 import { weather } from './realism.js';
 
@@ -14,7 +15,6 @@ function hsh(a, b, c = 0) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 const isWallCh = (ch) => ch === '#' || ch === 'D';
-const openCh = (ch) => ch === '.' || PLATFORM.has(ch) || ch === 'c' || ch === 'C' || ch === 'b' || ch === 'S';
 
 class GB {
   constructor() { this.p = []; this.n = []; this.uv = []; this.c = []; this.i = []; }
@@ -153,6 +153,7 @@ const THEMES = {
   bahnhof: { pv: 20, ground: 'asphalt', noDrift: true, noAwning: true, outer: 0x8a8884, brick: true, wagons: true, hills: 0x7c7e78 },
 };
 let TH = THEMES.wueste;
+let MD = null; // Kartencharakter (mapdeco.js)
 
 export function buildWorld(scene, quality) {
   LODS = [];
@@ -202,7 +203,10 @@ export function buildWorld(scene, quality) {
     cypress: new THREE.MeshStandardMaterial({ color: 0x2c3c22, roughness: 0.95 }),
     vine: new THREE.MeshStandardMaterial({ color: 0x55682e, roughness: 0.9 }),
   };
+  Object.assign(mats, decoMats(T.crate[1]));
+  if (style().far !== 'none') mats.farWin = new THREE.MeshStandardMaterial({ map: farWindowTex(), alphaTest: 0.5, roughness: 0.5 });
   [0, 1, 2, 3].forEach((v) => { mats['plasterS' + v] = std(T.plaster[v]); });
+  if (style().tint) for (const v of [0, 1, 2, 3]) { mats['plaster' + v].color.set(style().tint); mats['plasterS' + v].color.set(style().tint); }
   for (const k of ['plaster0', 'plaster1', 'plaster2', 'plaster3']) mats[k].normalScale.set(1.2, 1.2);
   mats.cobF.normalScale.set(1.4, 1.4);
   // Verwitterung + Parallax-Tiefe (Höhenkarte, Tiefe in Metern)
@@ -219,6 +223,8 @@ export function buildWorld(scene, quality) {
   if (mats.balF) weather(mats.balF, 'ground', P(TX.ballast(), 0.03));
   // Schnee: Pflaster und Platten mit leichtem Schneeschleier
   if (TH.firs) { mats.cobF.color.set(0xe4e8ec); mats.flagF.color.set(0xe0e4e8); }
+  if (style().door) for (const k of ['door', 'doorV']) { mats[k].map = null; mats[k].color.set(style().door); }
+  if (TH.brick) { mats.cobF.color.set(0xaeb2b4); mats.flagF.color.set(0xb4b2ac); }
   weather(mats.wood, 'generic', P(T.crate[1], 0.012));
   for (const k of ['burlap', 'bark', 'pot', 'tile']) weather(mats[k], 'generic');
 
@@ -280,6 +286,7 @@ export function buildWorld(scene, quality) {
   };
 
   const lights = [];
+  MD = new MapDeco({ scene, deco, mats, lights, quality, hsh, mtx, faceAt, faceFrame, merge: (l) => deco.merge(l.map((g) => { const c = g.index ? g : g; for (const k of Object.keys(c.attributes)) if (!['position', 'normal', 'uv'].includes(k)) c.deleteAttribute(k); return c; })) });
   for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
     const ch = cellAt(cx, cz);
     const x0 = cx * CELL, z0 = cz * CELL;
@@ -325,7 +332,8 @@ export function buildWorld(scene, quality) {
       for (let d = 0; d < 4; d++) { const f = faceFrame(cx, cz, d); if (isWallCh(cellAt(...f.nb))) wallNb.push(H0(...f.nb)); }
       if (wallNb.length) topH = Math.max(ceil + 0.8, Math.min(...wallNb));
       const pk2 = plasterKey(cx, cz);
-      const sill = ch === 'G' || ch === 'H' ? 1.0 : 0;
+      const sill = ch === 'G' || ch === 'H' ? 1.0 : ch === 'W' || ch === 'N' ? cellH(cx, cz) : 0;
+      const upper = ch === 'W' || ch === 'N';
       for (let d = 0; d < 4; d++) {
         const f = faceFrame(cx, cz, d);
         const nch = cellAt(...f.nb);
@@ -339,7 +347,13 @@ export function buildWorld(scene, quality) {
         ledge('stoneV', f, topH, 0, 0.12, true, 0.95);
         // Sturzbalken
         sideQuad('stoneV', f, 0, CELL, ceil, ceil + 0.22, 0.03, 0.55 * dim, 0.8 * dim, 'stone');
-        if (sill) { sideQuad('stoneV', f, 0, CELL, 0, sill, 0.02, 0.5 * dim, 0.8 * dim, 'stone'); ledge('stoneV', f, sill, 0, 0.06, true, 0.9); }
+        if (upper) {
+          // Wand unter dem Fenster im Obergeschoss: Sockel, Putz, Fensterbank
+          sideQuad('stoneV', f, 0, CELL, 0, 0.7, 0.05, 0.5 * dim, 0.82 * dim, 'stone'); ledge('stoneV', f, 0.7, 0, 0.05, true, 0.85 * dim);
+          sideQuad(pk2, f, 0, CELL, 0.7, sill, 0, 0.72 * dim, dim, 'w');
+          sideQuad('stoneV', f, 0, CELL, sill - 0.16, sill, 0.1, 0.8, 1, 'stone'); ledge('stoneV', f, sill - 0.16, 0, 0.1, false, 0.6); ledge('stoneV', f, sill, 0, 0.1, true, 0.95);
+          if (!roofed && !atticAt(...f.nb)) for (const s of [0.24, 1.76]) MD.face(f, 'shutter', new THREE.BoxGeometry(0.42, 1.75, 0.05), s, (sill + ceil) / 2, 0.1);
+        } else if (sill) { sideQuad('stoneV', f, 0, CELL, 0, sill, 0.02, 0.5 * dim, 0.8 * dim, 'stone'); ledge('stoneV', f, sill, 0, 0.06, true, 0.9); }
         if (nc > 0 && nc < ceil) sideQuad(pk2, f, 0, CELL, nc, ceil, 0, 0.7, 0.8, 'w');
       }
       // Unterseite des Sturzes, Oberseite der Brüstung, Abschluss oben
@@ -467,13 +481,13 @@ export function buildWorld(scene, quality) {
           deco.add('tile', TILE_GEO, mtx(q.x, h + 0.05, q.z, q.ry, 0.28));
         }
       }
-      if (groundFace && !(PLATFORM.has(nch) && cellH(...f.nb) > 0.6) && !ceilAt(...f.nb) && nch !== 'L') placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights);
+      if (groundFace && !atticAt(...f.nb) && !(PLATFORM.has(nch) && cellH(...f.nb) > 0.6) && !ceilAt(...f.nb) && nch !== 'L') placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights);
     }
     // Dachfläche
     G('roofTop').quad([[x0, h, z0 + CELL], [x0 + CELL, h, z0 + CELL], [x0 + CELL, h, z0], [x0, h, z0]], [0, 1, 0],
       [[x0 / 3, (z0 + CELL) / 3], [(x0 + CELL) / 3, (z0 + CELL) / 3], [(x0 + CELL) / 3, z0 / 3], [x0 / 3, z0 / 3]], [0.9, 0.9, 0.9, 0.9]);
     // Dachaufbauten am Rand
-    if (!TH.ruins && openNear(cx, cz, 1) && hsh(cx, cz, 5) < 0.06) roofProp(deco, x0 + 1, h, z0 + 1, hsh(cx, cz, 6));
+    if (!TH.ruins && openNear(cx, cz, 1) && hsh(cx, cz, 5) < 0.07 && !atticAt(cx, cz)) MD.roofProp(x0 + 1, h, z0 + 1, hsh(cx, cz, 6));
   }
 
   // ---------- Böden ----------
@@ -571,7 +585,9 @@ export function buildWorld(scene, quality) {
     const s = SITES[k];
     const dec = new THREE.Mesh(new THREE.PlaneGeometry(5, 5), new THREE.MeshStandardMaterial({ map: TX.siteDecal(k), transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2 }));
     dec.rotation.x = -Math.PI / 2; dec.rotation.z = 0.2;
-    dec.position.set(s.plant.x + 2.5, 0.015, s.plant.z + 1.5);
+    const ph = Math.max(0, cellH(Math.floor(s.plant.x / CELL), Math.floor(s.plant.z / CELL)));
+    dec.position.set(s.plant.x + (ph ? 0.6 : 2.5), ph + 0.015, s.plant.z + (ph ? 0 : 1.5));
+    if (ph) dec.scale.setScalar(0.6);
     dec.receiveShadow = true;
     scene.add(dec); decals.push(dec);
   }
@@ -585,6 +601,8 @@ export function buildWorld(scene, quality) {
 
   // ---------- Stadt am Horizont ----------
   buildSkyline(scene, mats);
+  MD.houses(); MD.decks(); MD.ground(paved); MD.landmark();
+  MD.finishDecals(MD.merge);
 
   // ---------- Wandgeometrie fertigstellen ----------
   for (const [k, b] of Object.entries(gb)) {
@@ -618,11 +636,14 @@ export function buildWorld(scene, quality) {
     p.userData.base = l.intensity;
     scene.add(p); pl.push(p);
   }
-  return { lights: pl, lods: [...(deco.lods || []), ...LODS] };
+  const ups = MD.updates;
+  return { lights: pl, lods: [...(deco.lods || []), ...LODS], update: (now, cam, snd) => { for (const u of ups) u(now, cam, snd); } };
 }
 
 // ---------------- Deko an Wandflächen ----------------
 function placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights) {
+  // Schilder freihalten
+  { const p = faceAt(f, 1, 0, 0); for (const g of MAP.signs) if (Math.hypot(g[2] - p.x, g[4] - p.z) < (g[6] || 2.4) / 2 + 0.9) return; }
   if (ch === 'D') {
     // Metallbeschläge am Tor
     for (const y of [0.6, 2.8]) {
@@ -636,6 +657,10 @@ function placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights) {
   const r = hsh(cx, cz, f.n[0] * 3 + f.n[1] * 7 + 11);
   const r2 = hsh(cz, cx, 3);
   const c = (s, y, off) => faceAt(f, s, y, off);
+  // Plakate und Eiszapfen zusätzlich zu den Bauteilen
+  if (!TH.ruins && !roofed && !(r >= 0.42 && r < 0.5) && hsh(cx + 7, cz, f.n[0] + 2 * f.n[1] + 400) < 0.09) { MD.poster(f, cx, cz, 0); if (r > 0.5) return; }
+  if (TH.firs && !roofed && hsh(cz, cx, f.n[0] + 2 * f.n[1] + 230) < 0.4) MD.icicles(f, cx, cz, h);
+  if (TH.ruins && r >= 0.5) { MD.ruinPart(f, cx, cz, h, roofed, (r - 0.5) * 2); return; }
   if (TH.ruins) {
     // Ruinen: nur Fackeln und Lianen, keine Fenster/Türen/Klimageräte
     if (r < 0.1) {
@@ -668,7 +693,7 @@ function placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights) {
       const b = c(1, 2.95, 0.18); deco.add('iron', new THREE.BoxGeometry(2.0, 0.3, 0.3), mtx(b.x, 2.95, b.z, b.ry));
       for (const s of [0.05, 1.95]) { const q = c(s, 1.4, 0.1); deco.add('iron', new THREE.BoxGeometry(0.1, 2.8, 0.12), mtx(q.x, 1.4, q.z, q.ry)); }
     }
-    if (r < 0.5 || r >= 0.7) return;
+    if (r < 0.5) return;
   }
   if (r < 0.42 && h >= winY + 2) {
     addWindow(deco, f, 1, winY, r2);
@@ -690,29 +715,7 @@ function placeFaceDeco(deco, f, cx, cz, h, ch, roofed, lights) {
       deco.add(key, new THREE.PlaneGeometry(1.8, 1.4, 1, 1), mtx(a.x, 2.85, a.z, a.ry, -1.05));
       for (const s of [0.15, 1.85]) { const q = c(s, 2.6, 0.6); deco.add('iron', new THREE.CylinderGeometry(0.015, 0.015, 1.25, 5), mtx(q.x, 2.6, q.z, q.ry, -1.05)); }
     }
-  } else if (r < 0.56) {
-    // Regenrohr
-    const p = c(0.25, h / 2, 0.08);
-    deco.add('pipe', new THREE.CylinderGeometry(0.045, 0.045, h - 0.1, 10), mtx(p.x, h / 2, p.z));
-    for (let y = 1; y < h - 1; y += 2) { const q = c(0.25, y, 0.05); deco.add('pipe', new THREE.BoxGeometry(0.14, 0.04, 0.08), mtx(q.x, y, q.z, q.ry)); }
-  } else if (r < 0.64 && h >= 5) {
-    // Klimagerät
-    const p = c(1, 3.0, 0.2);
-    deco.add('metalLight', new RoundedBoxGeometry(0.85, 0.55, 0.36, 1, 0.03), mtx(p.x, 3.0, p.z, p.ry));
-    const g = c(1.15, 3.0, 0.385);
-    deco.add('glassDark', new THREE.CircleGeometry(0.18, 16), mtx(g.x, 3.0, g.z, g.ry));
-    const pp = c(0.7, 2.2, 0.06); deco.add('iron', new THREE.CylinderGeometry(0.012, 0.012, 1.5, 4), mtx(pp.x, 2.0, pp.z));
-  } else if (r < 0.7) {
-    // Wandlampe
-    const p = c(1, 2.9, 0.15);
-    deco.add('iron', new THREE.BoxGeometry(0.05, 0.05, 0.3), mtx(c(1, 2.95, 0.1).x, 2.95, c(1, 2.95, 0.1).z, p.ry));
-    deco.add('iron', new THREE.CylinderGeometry(0.1, 0.07, 0.06, 8), mtx(p.x, 3.0, p.z));
-    deco.add('lamp', new THREE.CylinderGeometry(0.07, 0.06, 0.18, 8), mtx(p.x, 2.88, p.z));
-    if (roofed) lights.push({ pos: new THREE.Vector3(p.x, 2.7, p.z), color: 0xffb060, intensity: 5, dist: 8 });
-  } else if (r < 0.78 && h >= 6) {
-    // Holzbalken-Vorsprünge (Mauerwerkstil)
-    for (const s of [0.4, 1.0, 1.6]) { const p = c(s, h - 0.6, 0.2); deco.add('wood', new THREE.BoxGeometry(0.14, 0.14, 0.4), mtx(p.x, h - 0.6, p.z, p.ry)); }
-  }
+  } else if (r >= 0.5) MD.wallPart(f, cx, cz, h, roofed, (r - 0.5) * 2);
 }
 function faceAt(f, s, y, off) {
   const [ox, oz] = f.o, [tx, tz] = f.t, [nx, nz] = f.n;
@@ -737,25 +740,13 @@ function addWindow(deco, f, s, y, r) {
     // Fensterläden (aufgeklappt)
     for (const d of [-1, 1]) {
       const q = faceAt(f, s + d * (w / 2 + 0.4), y, 0.2);
-      deco.add('door', new THREE.BoxGeometry(0.5, hh + 0.05, 0.035), mtx(q.x, y, q.z, ry + d * 0.25));
+      deco.add('shutter', new THREE.BoxGeometry(0.5, hh + 0.05, 0.035), mtx(q.x, y, q.z, ry + d * 0.25));
     }
   } else if (r < 0.8) {
     // Gitter
     for (let k = -2; k <= 2; k++) { const q = faceAt(f, s + k * 0.19, y, 0.17); deco.add('iron', new THREE.CylinderGeometry(0.012, 0.012, hh, 4), mtx(q.x, y, q.z)); }
   }
 }
-function roofProp(deco, x, h, z, r) {
-  if (r < 0.5) {
-    // Wassertank
-    deco.add('metalLight', new THREE.CylinderGeometry(0.55, 0.55, 1.1, 14), mtx(x, h + 0.75, z));
-    deco.add('iron', new THREE.BoxGeometry(1.1, 0.2, 1.1), mtx(x, h + 0.1, z));
-  } else {
-    // Antenne / Schüssel
-    deco.add('iron', new THREE.CylinderGeometry(0.025, 0.025, 2.2, 5), mtx(x, h + 1.1, z));
-    deco.add('metalLight', new THREE.SphereGeometry(0.4, 12, 6, 0, Math.PI * 2, 0, 0.9), mtx(x + 0.3, h + 0.8, z, 0, 1.2));
-  }
-}
-
 // ---------------- Sandverwehungen, Geröll, Steine ----------------
 function buildGroundDetail(scene, T, paved, quality) {
   const sandMat = weather(new THREE.MeshStandardMaterial({ map: T.sand.map, normalMap: T.sand.normalMap, roughness: 1, color: 0xc4b292 }), 'ground', { tex: T.sand.heightMap, depth: 0.015 });
@@ -915,6 +906,8 @@ function buildProps(scene, T, mats, quality) {
         e.set(0, (hsh(cz, cx, k + 31) - 0.5) * 0.1, 0); q.setFromEuler(e); v.set(x0 + ox, 0.9 + 0.35, z0 + oz);
         put(gTop, Math.floor(hsh(cz, cx, k + 32) * 3), new THREE.Matrix4().compose(v, q, sc));
       }
+    } else if (ch === 'C' && (MAP.id === 'bergdorf' || MAP.id === 'borgo') && hsh(Math.floor(cx / 2), Math.floor(cz / 2), 83) < 0.7) {
+      MD.tallProp(x0 + 1, z0 + 1, cx, cz);
     } else if (ch === 'c' || ch === 'C') {
       for (let k = 0; k < 4; k++) {
         const ox = (k % 2) * 1 + 0.5, oz = Math.floor(k / 2) + 0.5;
@@ -1189,18 +1182,13 @@ function buildSkyline(scene, mats) {
   const batch = new Batch();
   const cx = (W * CELL) / 2, cz = (H * CELL) / 2;
   const rnd = (i) => hsh(i, 777);
-  for (let i = 0; i < (TH.ruins ? 0 : 140); i++) {
+  for (let i = 0; i < (TH.ruins ? 0 : style().farN || 140); i++) {
     const a = rnd(i) * Math.PI * 2;
     const d = 85 + rnd(i + 500) * 110;
     const x = cx + Math.cos(a) * d * 1.05, z = cz + Math.sin(a) * d;
     if (x > -8 && x < W * CELL + 8 && z > -8 && z < H * CELL + 8) continue;
     const w = 6 + rnd(i + 1000) * 12, dd = 6 + rnd(i + 2000) * 12, h = 6 + rnd(i + 3000) * 14;
-    batch.add('plasterS' + (i % 4), new THREE.BoxGeometry(w, h, dd), mtx(x, h / 2, z, rnd(i + 4000) * 0.3));
-    batch.add('stone', new THREE.BoxGeometry(w + 0.3, 0.4, dd + 0.3), mtx(x, h, z, rnd(i + 4000) * 0.3));
-    const r = rnd(i + 5000);
-    if (r < 0.12) batch.add('stone', new THREE.SphereGeometry(Math.min(w, dd) * 0.38, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), mtx(x, h, z));
-    else if (r < 0.18) { batch.add('plasterS3', new THREE.CylinderGeometry(1.2, 1.5, h + 12, 12), mtx(x + w / 2, (h + 12) / 2, z)); batch.add('stone', new THREE.CylinderGeometry(1.8, 1.8, 0.5, 12), mtx(x + w / 2, h + 9, z)); batch.add('stone', new THREE.ConeGeometry(1.3, 2.5, 12), mtx(x + w / 2, h + 13.2, z)); }
-    else if (r < 0.4) batch.add('metalLight', new THREE.CylinderGeometry(0.7, 0.7, 1.2, 10), mtx(x, h + 0.6, z));
+    MD.farHouse(batch, i, x, z, w, dd, h, rnd(i + 4000) * 0.3, rnd);
   }
   // Palmen und Dünen in der Ferne
   const far = new Batch();

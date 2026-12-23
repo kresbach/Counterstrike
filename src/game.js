@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { CELL, ROUND, MONEY, BOT_NAMES, PLAYER_R, U, GRAVITY } from './config.js';
 import {
-  raycastWorld, lineOfSight, roofAt, walkable, findPath, W as MAP_W, H as MAP_H, ROOF_H, pointInSolid, SITES, siteAt, SPAWNS, inBuyZone, T_ROUTES, CT_HOLDS, cellH, heightAtWorld, loadMap, MAP, cellAt,
+  raycastWorld, lineOfSight, roofAt, walkable, findPath, W as MAP_W, H as MAP_H, ROOF_H, pointInSolid, SITES, siteAt, SPAWNS, inBuyZone, T_ROUTES, CT_HOLDS, cellH, floorBelow, heightAtWorld, loadMap, MAP, cellAt,
 } from './map.js';
 import { WEAPONS, EQUIP, newGun } from './weapons.js';
 import { Entity } from './entity.js';
@@ -430,7 +430,7 @@ export class Game {
       const s = sp[e.team].pop();
       e.pos.set(s.x + (Math.random() - 0.5) * 0.4, 0, s.z + (Math.random() - 0.5) * 0.4);
       e.vel.set(0, 0, 0); e.onGround = true; e.crouchAmt = 0; e.onLadder = false; e.airDucked = false; e.stamina = 0; e.inWater = false; e.deathVel = null; e.deathHead = false;
-      e.yaw = e.team === 'T' ? 0 : Math.PI; e.pitch = 0; e.punchP = e.punchY = 0;
+      const face = this.spawnYaw || (this.spawnYaw = spawnYaws()); e.yaw = face[e.team]; e.pitch = 0; e.punchP = e.punchY = 0;
       e.cur = e.bestSlot(); e.switchEnd = 0;
       e.frozen = true;
       e.model.root.visible = true; e.model.deathT = 0; e.model.clearHits();
@@ -1040,7 +1040,7 @@ export class Game {
         const np = d.pos.clone().addScaledVector(d.vel, dt);
         if (pointInSolid(np.x, d.pos.y, d.pos.z)) { d.vel.x *= -0.3; np.x = d.pos.x; }
         if (pointInSolid(np.x, d.pos.y, np.z)) { d.vel.z *= -0.3; np.z = d.pos.z; }
-        const gh = Math.max(0, cellH(Math.floor(np.x / CELL), Math.floor(np.z / CELL)));
+        const gh = floorBelow(np.x, np.z, d.pos.y);
         const floor = gh <= d.pos.y + 0.05 ? gh : 0;
         if (np.y <= floor + 0.05) { np.y = floor + 0.05; d.vel.set(0, 0, 0); d.rest = true; }
         d.pos.copy(np);
@@ -1099,7 +1099,7 @@ export class Game {
       let bounced = false;
       if (pointInSolid(np.x, g.pos.y, g.pos.z) && g.pos.y > 0.02) { g.vel.x *= -0.45; np.x = g.pos.x; bounced = true; }
       if (pointInSolid(np.x, g.pos.y, np.z) && g.pos.y > 0.02) { g.vel.z *= -0.45; np.z = g.pos.z; bounced = true; }
-      const floor = Math.max(0, cellH(Math.floor(np.x / CELL), Math.floor(np.z / CELL)));
+      const floor = floorBelow(np.x, np.z, g.pos.y);
       if (np.y < floor + 0.05 && floor <= g.pos.y + 0.01) {
         np.y = floor + 0.05;
         if (g.vel.y < -1.5) bounced = true;
@@ -1605,6 +1605,8 @@ export class Game {
     }
     this.sky.material.uniforms.time.value = this.now;
     // Tunnellichter: sanft nach Entfernung ausblenden (nur Helligkeit ändern, Sichtbarkeit bleibt)
+    if (this.world.update) this.world.update(this.now, cam.position, Sound);
+    Sound.ambient(MAP.id, this.now);
     if (this.world.lights) for (const L of this.world.lights) { const d2 = L.position.distanceToSquared(cam.position); L.intensity = d2 > 1600 ? 0 : L.userData.base * Math.min(1, (1600 - d2) / 500); }
     if (this.bomb.state === 'planted') this.bombLight.position.copy(this.bombMesh.position).y += 0.3;
     this.hud.update(this.hudDt || dt); this.hudDt = 0;
@@ -1712,3 +1714,10 @@ export class Game {
 }
 
 export { heightAtWorld, newGun };
+
+// Blickrichtung beim Start: von der Mitte des eigenen Startbereichs zum gegnerischen
+function spawnYaws() {
+  const mid = (l) => ({ x: l.reduce((a, p) => a + p.x, 0) / l.length, z: l.reduce((a, p) => a + p.z, 0) / l.length });
+  const t = mid(SPAWNS.T), c = mid(SPAWNS.CT);
+  return { T: Math.atan2(t.x - c.x, t.z - c.z), CT: Math.atan2(c.x - t.x, c.z - t.z) };
+}
