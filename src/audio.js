@@ -331,7 +331,7 @@ export const Sound = {
   // Schritte: eigene leise und mittig, fremde räumlich (HRTF) und je nach Untergrund verschieden
   step(pos, own, surface = 'sand', occl = false) {
     if (!ctx) return;
-    const o = own ? out(null, 2, 0.22) : outHrtf(pos, 5, 0.75, occl);
+    const o = own ? out(null, 2, 0.36) : outHrtf(pos, 5.5, 1.25, occl);
     if (!o.node || (!own && o.gain < 0.02)) return;
     const t = ctx.currentTime, r = Math.random();
     if (surface === 'metal') {
@@ -361,7 +361,7 @@ export const Sound = {
   // Sprossen einer Metallleiter
   ladder(pos) {
     if (!ctx) return;
-    const o = pos ? outHrtf(pos, 6, 0.8) : out(null, 2, 0.3);
+    const o = pos ? outHrtf(pos, 6, 1.25) : out(null, 2, 0.45);
     if (!o.node) return;
     const t = ctx.currentTime, r = Math.random();
     tone(o.node, t, 0.12, 330 + r * 60, 'triangle', 0.45, 250);
@@ -371,7 +371,7 @@ export const Sound = {
   // Waten durchs Wasser / Aufklatschen
   water(pos, own, strength = 0.6, occl = false) {
     if (!ctx) return;
-    const o = own ? out(null, 2, 0.3 * strength + 0.1) : outHrtf(pos, 6, 0.6 + strength * 0.4, occl);
+    const o = own ? out(null, 2, 0.45 * strength + 0.15) : outHrtf(pos, 6, 0.95 + strength * 0.6, occl);
     if (!o.node) return;
     const t = ctx.currentTime, r = Math.random();
     noise(o.node, t, 0.16 + strength * 0.15, 'bandpass', 900 + r * 500, 0.9, 0.01, 0.8, 2400 + r * 900);
