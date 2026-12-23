@@ -940,7 +940,7 @@ export function buildGun(id, opts = {}) {
 
 // ---------------- Ego-Ansicht ----------------
 const ARMS = {
-  T: { sleeve: () => TX.fabric(0x4a4b33), glove: 0x3a3630, cuff: 0x34342a, tint: null },
+  T: { sleeve: () => TX.fabric(0xb8a888), glove: 0x8a7050, cuff: 0x9a8a68, tint: null },
   CT: { sleeve: () => TX.fabric(0x1f2a3a), glove: 0x2a2c30, cuff: 0x20262e, tint: [1.55, 1.5, 1.4] },
 };
 function gloveMat(hex) { const t = TX.leather(hex); return new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.62, color: 0xffffff }); }

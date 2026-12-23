@@ -24,7 +24,8 @@ function colMat(key, opts) {
   return mcache.get(key);
 }
 const M = {
-  camo: (k) => texMat('camo' + k, () => TX.camo(k)),
+  // tint: Aufhellen/Abdunkeln über die Materialfarbe, die Textur bleibt gemeinsam
+  camo: (k, tint = 1) => texMat('camo' + k + tint, () => TX.camo(k), { color: new THREE.Color().setRGB(tint, tint, tint) }),
   fab: (hex) => texMat('fab' + hex, () => TX.fabric(hex)),
   knit: (hex) => texMat('knit' + hex, () => TX.knit(hex)),
   web: (hex) => texMat('web' + hex, () => TX.webbing(hex), { roughness: 0.85 }),
@@ -96,24 +97,26 @@ function faceTexture(V) {
 
 // ---------------- Varianten ----------------
 // head: balaclava | shemagh | face (unvermummt mit Bart), hat: beanie | cap, sleeves: 'rolled' zeigt Unterarme
+// Teamfarben: Terroristen durchgehend hell (Sand, Creme, helles Khaki), Polizei durchgehend dunkel
+// (Schwarz, Nachtblau, Anthrazit), damit man die Teams auf einen Blick unterscheidet.
 const VARIANTS = {
   T: [
-    { top: () => M.fab(0x56553a), pants: () => M.camo('desert'), rig: 0x8a7a58, head: 'balaclava', headCol: 0x1c1c1c, boots: 0x8a6a45, gloves: 0x1d1d1d, skin: 0xb88a68 },
-    { top: () => M.fab(0x7d7056), pants: () => M.camo('wood'), rig: 0x4b5036, head: 'shemagh', boots: 0x4a3628, gloves: 0x3a3226, skin: 0xa57756, sleeves: 'rolled' },
-    { top: () => M.lea(0x4f3a2a), pants: () => M.fab(0x34465e), rig: 0x1f1f1f, head: 'face', hat: 'beanie', hatCol: 0x2a2a2a, beard: 0x1e1712, boots: 0x1d1a18, gloves: 0x1d1d1d, skin: 0xc8977a },
-    { top: () => M.camo('desert'), pants: () => M.camo('desert'), rig: 0x6b5f45, head: 'shemagh', boots: 0x8a7050, gloves: 0x5a4a35, skin: 0x9a6a4a },
-    { top: () => M.fab(0x55565a), pants: () => M.fab(0x4b4d36), rig: 0x7a6a50, head: 'face', hat: 'cap', hatCol: 0x4a4a36, beard: 0x2a1d14, boots: 0x6a5238, gloves: 0x2a2620, skin: 0xa87a58 },
-    { top: () => M.fab(0x9a8a68), pants: () => M.camo('wood'), rig: 0x3c4030, head: 'balaclava', headCol: 0x3c4030, shades: true, boots: 0x4a3a2a, gloves: 0x1d1d1d, skin: 0xb08060, sleeves: 'rolled' },
-    { top: () => M.fab(0x2f3430), pants: () => M.fab(0x26282a), rig: 0x2a2a2a, head: 'face', hat: 'beanie', hatCol: 0x6a2a22, boots: 0x1d1a18, gloves: 0x1d1d1d, skin: 0x8a5a3a, sleeves: 'rolled' },
-    { top: () => M.camo('wood'), pants: () => M.fab(0x4b4d36), rig: 0x5a5040, head: 'shemagh', shades: true, boots: 0x5a4632, gloves: 0x2a2620, skin: 0xb08060 },
+    { top: () => M.fab(0xb8a888), pants: () => M.camo('desert', 1.2), rig: 0xa08e68, head: 'balaclava', headCol: 0xc2b496, boots: 0x9a7a52, gloves: 0x8a7050, skin: 0xb88a68 },
+    { top: () => M.fab(0xcabd9e), pants: () => M.fab(0xa89a78), rig: 0x8f8460, head: 'shemagh', boots: 0x8a6a45, gloves: 0x8a7050, skin: 0xa57756, sleeves: 'rolled' },
+    { top: () => M.fab(0xa89a78), pants: () => M.fab(0xb8a888), rig: 0x9a8a68, head: 'face', hat: 'beanie', hatCol: 0xbcae90, beard: 0x1e1712, boots: 0x8a6a45, gloves: 0x8a7050, skin: 0xc8977a },
+    { top: () => M.camo('desert', 1.2), pants: () => M.camo('desert', 1.2), rig: 0xa08e68, head: 'shemagh', boots: 0x9a7a52, gloves: 0x8a7050, skin: 0x9a6a4a },
+    { top: () => M.fab(0xd2c8b0), pants: () => M.fab(0xa89a78), rig: 0x9a8a68, head: 'face', hat: 'cap', hatCol: 0xb8a888, beard: 0x2a1d14, boots: 0x8a6a45, gloves: 0x8a7050, skin: 0xa87a58 },
+    { top: () => M.fab(0xb8a888), pants: () => M.camo('desert', 1.2), rig: 0x8f8460, head: 'balaclava', headCol: 0xa89a78, shades: true, boots: 0x9a7a52, gloves: 0x8a7050, skin: 0xb08060, sleeves: 'rolled' },
+    { top: () => M.fab(0xcabd9e), pants: () => M.fab(0xb8a888), rig: 0xa08e68, head: 'face', hat: 'beanie', hatCol: 0xc2b496, boots: 0x8a6a45, gloves: 0x8a7050, skin: 0x8a5a3a, sleeves: 'rolled' },
+    { top: () => M.camo('desert', 1.2), pants: () => M.fab(0xcabd9e), rig: 0x8f8460, head: 'shemagh', shades: true, boots: 0x9a7a52, gloves: 0x8a7050, skin: 0xb08060 },
   ],
   CT: [
-    { top: () => M.fab(0x2e3d55), pants: () => M.fab(0x2e3d55), vest: 0x1e242c, helmet: 0x232b36, eyes: 'goggles', boots: 0x141414, gloves: 0x181818, skin: 0xd0a080 },
+    { top: () => M.fab(0x26324a), pants: () => M.fab(0x26324a), vest: 0x1a1d22, helmet: 0x1a2130, eyes: 'goggles', boots: 0x141414, gloves: 0x181818, skin: 0xd0a080 },
     { top: () => M.fab(0x2a2d33), pants: () => M.fab(0x2a2d33), vest: 0x1a1d22, helmet: 0x1d2126, eyes: 'visor', boots: 0x141414, gloves: 0x181818, skin: 0xc49272 },
-    { top: () => M.camo('urban'), pants: () => M.camo('urban'), vest: 0x1d232b, helmet: 0x2a313a, eyes: 'glasses', boots: 0x141414, gloves: 0x1c1c1c, skin: 0xd8b090 },
-    { top: () => M.fab(0x4a5040), pants: () => M.fab(0x4a5040), vest: 0x3d4436, helmet: 0x4a5040, eyes: 'goggles', boots: 0x2a2620, gloves: 0x2a2a24, skin: 0xc89a78 },
-    { top: () => M.camo('desert'), pants: () => M.camo('desert'), vest: 0x7a6a4c, helmet: 0x7a6a4c, eyes: 'glasses', head: 'face', beard: 0x3a2a1a, boots: 0x5a4632, gloves: 0x3a3226, skin: 0xb88a68 },
-    { top: () => M.fab(0x34404c), pants: () => M.fab(0x2a2f36), vest: 0x22282e, helmet: 0x1c2228, eyes: 'goggles', head: 'face', boots: 0x141414, gloves: 0x181818, skin: 0x7a5038 },
+    { top: () => M.camo('urban', 0.32), pants: () => M.camo('urban', 0.32), vest: 0x1a1d22, helmet: 0x23282f, eyes: 'glasses', boots: 0x141414, gloves: 0x181818, skin: 0xd8b090 },
+    { top: () => M.fab(0x2a2d33), pants: () => M.fab(0x26324a), vest: 0x22282e, helmet: 0x1d2126, eyes: 'goggles', boots: 0x141414, gloves: 0x181818, skin: 0xc89a78 },
+    { top: () => M.camo('urban', 0.32), pants: () => M.fab(0x2a2d33), vest: 0x22282e, helmet: 0x23282f, eyes: 'glasses', head: 'face', beard: 0x3a2a1a, boots: 0x141414, gloves: 0x181818, skin: 0xb88a68 },
+    { top: () => M.fab(0x26324a), pants: () => M.fab(0x2a2d33), vest: 0x22282e, helmet: 0x1a2130, eyes: 'goggles', head: 'face', boots: 0x141414, gloves: 0x181818, skin: 0x7a5038 },
   ],
 };
 
