@@ -77,7 +77,7 @@ export class TouchControls {
     this.ptr.clear();
     this.stick.classList.add('hidden');
     this.root.querySelectorAll('.tbtn').forEach((b) => b.classList.toggle('on', b.dataset.b === 'crouch' && this.crouchOn));
-    if (g) { const i = g.player.input; i.f = i.s = 0; i.fire = i.alt = i.jump = i.use = false; }
+    if (g) { g.player.cancelHeldThrow(); const i = g.player.input; i.f = i.s = 0; i.fire = i.alt = i.jump = i.use = false; }
   }
 
   down(e) {

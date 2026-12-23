@@ -99,7 +99,7 @@ export class Entity {
     this.switchEnd = this.game.now + (def.draw || 0.6);
     this.inspectAt = 0;
     this.reloadEnd = 0; this.zoom = 0; this.rezoomAt = 0; this.burstLeft = 0; this.spray = 0;
-    this.pendingThrow = null;
+    if (this.pendingThrow) { this.pendingThrow = null; this.throwAt = 0; }
     if (!this.isBot || this.game.isNear(this.pos, 10)) Sound.draw(this.isBot ? this.pos : null);
     if (!this.isBot) this.game.onPlayerWeaponChanged();
   }
@@ -469,7 +469,12 @@ export class Entity {
     }
     // Wieder-Zoom nach Repetierschuss
     if (this.rezoomAt && now >= this.rezoomAt) { this.zoom = this.rezoomLevel; this.rezoomAt = 0; }
-    // Verzögerter Granatenwurf
+    // Granate: Stift gezogen halten, solange die Maustaste gedrückt ist; geworfen wird beim Loslassen
+    if (this.pendingThrow && !this.pendingThrow.released) {
+      const p = this.pendingThrow;
+      if (!this.isBot && (p.strong ? inp.fire : inp.alt)) { p.at = Math.max(p.at, now + 0.03); this.throwAt = p.at; }
+      else p.released = true;
+    }
     if (this.pendingThrow && now >= this.pendingThrow.at) {
       const p = this.pendingThrow; this.pendingThrow = null;
       this.game.throwGrenade(this, p.type, p.strong);
@@ -615,6 +620,11 @@ export class Entity {
     this.lastShot = now;
     if (!this.isBot || this.game.isNear(this.pos, 10)) Sound.knife(this.isBot ? this.pos : null, hit);
     if (!this.isBot) this.game.viewmodel.knife();
+  }
+
+  // Gehaltene Granate wieder sichern (Pause, Kaufmenü, Fensterwechsel), statt sie ungewollt zu werfen
+  cancelHeldThrow() {
+    if (this.pendingThrow && !this.pendingThrow.released) { this.pendingThrow = null; this.throwAt = 0; }
   }
 
   startThrow(now, strong) {

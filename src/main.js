@@ -431,6 +431,7 @@ function bindCanvas() {
 function clearInput() {
   keys.clear(); held.clear();
   if (!game) return;
+  game.player.cancelHeldThrow();
   const i = game.player.input;
   i.f = i.s = 0; i.fire = i.alt = i.jump = i.crouch = i.walk = i.use = false;
 }
@@ -523,7 +524,7 @@ function radialOpen(group) {
   }).join('');
   box.classList.remove('hidden');
   radial = { group, items, x: 0, y: 0, sel: -1, at: performance.now(), box };
-  const i = game.player.input; i.fire = false;
+  if (!game.player.pendingThrow) game.player.input.fire = false; // gehaltene Granate nicht durch das Funkmenü werfen
 }
 function radialMove(dx, dy) {
   radial.x = Math.max(-90, Math.min(90, radial.x + dx)); radial.y = Math.max(-90, Math.min(90, radial.y + dy));
