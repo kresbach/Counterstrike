@@ -1,6 +1,7 @@
 // Einstieg: Menü, Eingabe, Spielschleife.
 import { Game } from './game.js';
 import { Sound } from './audio.js';
+import { warmGuns } from './guns.js';
 import { preload } from './textures.js';
 import { createGpuRenderer, gpuAvailable } from './gpu.js';
 import { setLang, applyStatic, t, addTexts, lang } from './i18n.js';
@@ -331,6 +332,7 @@ function apiNote() {
 setLang(opts.lang); refreshTexts();
 // Texturen der gewählten Karte schon jetzt im Hintergrund vorbereiten
 setTimeout(() => prebuild(opts.map), 300);
+setTimeout(() => warmGuns(() => starting || $('menu').classList.contains('hidden')), 2500);
 $('optApi').addEventListener('click', () => setTimeout(apiNote, 0));
 
 let texturesReady = false;

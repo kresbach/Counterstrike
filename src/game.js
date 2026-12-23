@@ -190,6 +190,7 @@ export class Game {
   // Alle Shader vorab übersetzen, damit es im Spiel nicht hakt
   prewarm() {
     const hidden = [];
+    this.viewmodel.warm(true);
     this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
     try {
       this.renderer.compile(this.scene, this.camera);
@@ -198,6 +199,7 @@ export class Game {
     } catch (err) { console.warn(err); }
     for (const o of hidden) o.visible = false;
     this.renderer.compile(this.viewmodel.scene, this.viewmodel.camera);
+    this.viewmodel.warm(false);
   }
 
   // WebGL: Shader parallel übersetzen lassen (KHR_parallel_shader_compile), ohne die Seite zu blockieren
@@ -208,7 +210,9 @@ export class Game {
       // nur mit paralleler Übersetzung lohnt sich das Warten; sonst gleich synchron (schneller)
       if (this.renderer.compileAsync && this.renderer.extensions.has('KHR_parallel_shader_compile')) {
         await this.renderer.compileAsync(this.scene, this.camera);
+        this.viewmodel.warm(true);
         await this.renderer.compileAsync(this.viewmodel.scene, this.viewmodel.camera);
+        this.viewmodel.warm(false);
       }
     } catch (err) { console.warn(err); }
     for (const o of hidden) o.visible = false;
@@ -221,12 +225,14 @@ export class Game {
     const hidden = [];
     this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
     this.lights.sun.shadow.needsUpdate = true;
+    this.viewmodel.warm(true);
     try {
       // (compileAsync von three r170 scheitert an transparenten Objekten: stattdessen einmal zeichnen)
       if (this.post) this.post.render(true);
       else { this.renderer.render(this.scene, this.camera); this.renderer.render(this.viewmodel.scene, this.viewmodel.camera); }
       await new Promise((r) => requestAnimationFrame(r));
     } catch (err) { console.warn(err); }
+    this.viewmodel.warm(false);
     for (const o of hidden) o.visible = false;
   }
 
