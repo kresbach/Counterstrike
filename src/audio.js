@@ -150,16 +150,16 @@ function tone(dest, t0, dur, freq, type = 'sine', peak = 0.5, endFreq = null, at
 }
 
 // ---------- Umgebungsklang je Karte ----------
-// Grundrauschen: [Filtertyp, Frequenz, Güte, Lautstärke, Schwankung je Sekunde, Schwankungstiefe]
+// Nur einzelne, seltene Geräusche; bewusst kein Dauerrauschen
 const AMB = {
-  oase: { bed: [['lowpass', 420, 0.6, 0.05, 0.09, 0.6]], ev: ['cricket', 'chirp', 'chime'] },
-  altstadt: { bed: [['lowpass', 520, 0.5, 0.075, 0.13, 0.85], ['bandpass', 1800, 0.5, 0.012, 0.13, 0.9]], ev: ['gull', 'gull', 'bell', 'chirp'] },
-  borgo: { bed: [['lowpass', 380, 0.6, 0.04, 0.08, 0.6], ['bandpass', 4600, 9, 0.014, 11, 0.9]], ev: ['chirp', 'chirp', 'bell'] },
-  tempel: { bed: [['bandpass', 900, 0.5, 0.05, 0.3, 0.2], ['bandpass', 5200, 12, 0.012, 7, 0.9]], ev: ['parrot', 'chirp', 'frog', 'parrot'] },
-  werft: { bed: [['lowpass', 180, 0.8, 0.09, 0.2, 0.2], ['lowpass', 600, 0.5, 0.04, 0.14, 0.85]], ev: ['gull', 'horn', 'clank', 'clank'] },
-  zitadelle: { bed: [['bandpass', 500, 0.7, 0.07, 0.11, 0.85]], ev: ['hawk', 'chime', 'cricket'] },
-  bergdorf: { bed: [['bandpass', 620, 2.5, 0.07, 0.1, 0.85], ['lowpass', 240, 0.6, 0.05, 0.07, 0.5]], ev: ['crow', 'crow', 'bell', 'cowbell'] },
-  bahnhof: { bed: [['lowpass', 260, 0.6, 0.08, 0.06, 0.3]], ev: ['gong', 'clank', 'chirp'] },
+  oase: ['cricket', 'chirp', 'chime'],
+  altstadt: ['gull', 'gull', 'bell', 'chirp'],
+  borgo: ['chirp', 'chirp', 'bell'],
+  tempel: ['parrot', 'chirp', 'frog', 'parrot'],
+  werft: ['gull', 'horn', 'clank', 'clank'],
+  zitadelle: ['hawk', 'chime', 'cricket'],
+  bergdorf: ['crow', 'crow', 'bell', 'cowbell'],
+  bahnhof: ['gong', 'clank', 'chirp'],
 };
 const EVENTS = {
   chirp: (o, t) => { const f = 2600 + Math.random() * 1400, n = 2 + Math.floor(Math.random() * 4); for (let i = 0; i < n; i++) tone(o, t + i * 0.13, 0.08, f + (i % 2) * 400, 'sine', 0.25, f * 1.25, 0.01); },
@@ -179,38 +179,22 @@ const EVENTS = {
 let amb = null;
 
 export const Sound = {
-  // Umgebungsklang: wird jedes Bild aufgerufen; bleibt der Aufruf aus (Pause, Menü), blendet er aus
+  // Umgebungsklang: wird jedes Bild aufgerufen, ab und zu ertönt ein einzelnes Geräusch
   ambient(map, now) {
     if (!ctx || !AMB[map]) return;
-    const t = ctx.currentTime;
-    if (!amb || amb.map !== map) {
-      if (amb) for (const n of amb.nodes) { try { n.stop(); } catch { /* schon beendet */ } }
-      const g = ctx.createGain(); g.gain.value = 0; g.connect(master);
-      amb = { map, g, nodes: [], next: now + 5, at: -1 };
-      for (const [type, f, q, v, lf, dep] of AMB[map].bed) {
-        const s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true; s.playbackRate.value = 0.7;
-        const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
-        const vg = ctx.createGain(); vg.gain.value = v * (1 - dep / 2);
-        const lfo = ctx.createOscillator(); lfo.frequency.value = lf; const lg = ctx.createGain(); lg.gain.value = v * dep / 2;
-        lfo.connect(lg); lg.connect(vg.gain); s.connect(fl); fl.connect(vg); vg.connect(g); s.start(); lfo.start(); amb.nodes.push(s, lfo);
-      }
-    }
-    if (t - amb.at < 0.25 && t >= amb.at) return;
-    amb.at = t;
-    const p = amb.g.gain; p.cancelScheduledValues(t); p.setTargetAtTime(1, t, 0.4); p.setTargetAtTime(0, t + 0.6, 0.2);
+    if (!amb || amb.map !== map) amb = { map, next: now + 5 };
     if (now > amb.next || amb.next - now > 60) {
-      const L = AMB[map].ev, k = L[Math.floor(Math.random() * L.length)], a = Math.random() * 6.28, d = 24 + Math.random() * 26;
+      const L = AMB[map], k = L[Math.floor(Math.random() * L.length)], a = Math.random() * 6.28, d = 24 + Math.random() * 26;
       amb.next = now + 7 + Math.random() * 13;
       const o = out({ x: listener.x + Math.cos(a) * d, y: 8, z: listener.z + Math.sin(a) * d }, 16, 0.4, 0.5);
-      if (o.node) EVENTS[k](o.node, t + 0.02);
+      if (o.node) EVENTS[k](o.node, ctx.currentTime + 0.02);
     }
   },
-  // Zug auf der Hochbahn: anschwellendes Rollen mit Schienenstößen
+  // Zug auf der Hochbahn: nur die Schienenstöße, an- und abschwellend
   train(pos) {
     if (!ctx) return;
     const t = ctx.currentTime, o = out(pos, 26, 0.5, 0.4);
     if (!o.node) return;
-    noise(o.node, t, 13, 'lowpass', 340, 0.8, 6, 0.9); noise(o.node, t, 12, 'bandpass', 1500, 1, 6.5, 0.12);
     for (let i = 0; i < 9; i++) for (const k of [0, 0.13]) noise(o.node, t + 3 + i * 0.8 + k, 0.07, 'lowpass', 700, 1, 0.003, 0.55 * (1 - Math.abs(i - 4) / 6));
   },
   init() { ensure(); if (ctx && ctx.state === 'suspended') ctx.resume(); },
