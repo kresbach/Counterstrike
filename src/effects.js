@@ -2,12 +2,18 @@
 import * as THREE from 'three';
 import * as TX from './textures.js';
 import { raycastWorld } from './map.js';
+import { Puffs, fxU } from './puffs.js';
+import { giAt } from './gi.js';
+import { SUN_DIR } from './env.js';
 
+const _c = new THREE.Color();
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _z = new THREE.Vector3(0, 0, 1);
 
 export class Effects {
-  constructor(scene, quality = 'high') {
-    this.scene = scene;
+  constructor(scene, quality = 'high', gpu = false) {
+    this.scene = scene; this.gpu = gpu;
+    // große Wolken liegen in einer eigenen Szene: sie werden nach allem anderen in halber Auflösung gezeichnet
+    this.fxScene = new THREE.Scene(); this.fxScene.matrixWorldAutoUpdate = false;
     this.quality = quality;
     this.soft = TX.softSprite();
     this.smokeTex = TX.smokeSprite();
@@ -46,15 +52,14 @@ export class Effects {
     this.bi = 0;
     this.scorchMat = new THREE.MeshBasicMaterial({ map: TX.scorchTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
     this.scorches = [];
-    // Partikel (Sprites)
+    // Partikel: Wolken (weich, beleuchtet) und kleine Teile (Blut, Splitter, Tropfen)
     this.parts = [];
-    const N = quality === 'low' ? 220 : 420;
-    for (let i = 0; i < N; i++) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.soft, transparent: true, depthWrite: false }));
-      s.visible = false; scene.add(s);
-      this.parts.push({ s, life: 0, max: 1, vel: new THREE.Vector3(), grow: 0, grav: 0, a0: 1, drag: 2, spin: 0, floor: -99 });
-    }
+    const N = quality === 'low' ? 260 : 480;
+    for (let i = 0; i < N; i++) this.parts.push({ p: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, max: 1, size: 1, r: 1, g: 1, b: 1, a: 0, a0: 1, rot: 0, spin: 0, grow: 0, grav: 0, drag: 2, add: 0, heat: 0, heat0: 0, cool: 1, tile: 0, lit: -1, ar: 0, ag: 0, ab: 0, big: false });
     this.pi = 0;
+    this.small = new Puffs(scene, gpu, false);
+    this.big = null; // entsteht in init(), wenn das Tiefenbild bekannt ist
+    this._big = []; this._small = []; this.gi = [0, 0, 0, 0];
     // Funken als gestreckte Linien
     this.sparks = [];
     const sg = new THREE.BufferGeometry();
@@ -173,21 +178,27 @@ export class Effects {
     m.visible = true;
   }
 
-  particle(x, y, z, vx, vy, vz, color, size, life, grow = 0, grav = 0, alpha = 1, map = this.soft, drag = 2, additive = false) {
+  // depthNode: Tiefenbild (WebGPU); ohne weiche Übergänge (Schnell) liegen die Wolken in der Hauptszene
+  init(soft, depthNode = null) { this.big = new Puffs(soft ? this.fxScene : this.scene, this.gpu, soft, depthNode); }
+
+  // Licht an einer Stelle: Sonne frei? Streulicht der Umgebung (gi.js)
+  lightAt(x, y, z) {
+    const g = giAt(x, y, z, this.gi), h = raycastWorld(x, Math.max(y, 0.1), z, SUN_DIR.x, SUN_DIR.y, SUN_DIR.z, 60), k = 0.12 + 0.24 * g[3];
+    return { sun: !h || h.sky ? 1 : 0.04, r: g[0] * 0.35 + k * 0.92, g: g[1] * 0.35 + k, b: g[2] * 0.35 + k * 1.12 };
+  }
+
+  particle(x, y, z, vx, vy, vz, color, size, life, grow = 0, grav = 0, alpha = 1, map = this.soft, drag = 2, additive = false, light = null) {
     const p = this.parts[this.pi++ % this.parts.length];
-    p.s.position.set(x, y, z);
-    p.vel.set(vx, vy, vz);
-    const mat = p.s.material;
-    if (mat.map !== map) { mat.map = map; mat.needsUpdate = true; }
-    mat.color.setHex(color);
-    mat.opacity = alpha; p.a0 = alpha;
-    mat.rotation = Math.random() * 6;
-    p.spin = (Math.random() - 0.5) * 0.8;
-    p.s.scale.set(size, size, 1);
-    const add = additive || color === 0xffd27a || color === 0xffa040;
-    const bl = add ? THREE.AdditiveBlending : THREE.NormalBlending;
-    if (mat.blending !== bl) { mat.blending = bl; mat.needsUpdate = true; }
-    p.s.visible = true; p.life = life; p.max = life; p.grow = grow; p.grav = grav; p.drag = drag;
+    p.p.set(x, y, z); p.vel.set(vx, vy, vz);
+    _c.setHex(color); p.r = _c.r; p.g = _c.g; p.b = _c.b;
+    p.a = p.a0 = alpha; p.size = size; p.rot = Math.random() * 6; p.spin = (Math.random() - 0.5) * 0.8;
+    p.add = additive || color === 0xffd27a || color === 0xffa040 ? 1 : 0;
+    p.tile = map === this.smokeTex ? 0 : map === this.flameTex ? 1 : 2;
+    p.heat = p.heat0 = 0; p.cool = 1; p.lit = -1;
+    p.big = p.tile < 2 || size > 0.4;
+    if (p.tile === 0) { const L = light || this.lightAt(x, y, z); p.lit = L.sun; p.ar = L.r; p.ag = L.g; p.ab = L.b; }
+    if (p.add) { p.r *= 2.2; p.g *= 2.2; p.b *= 2.2; }
+    p.life = life; p.max = life; p.grow = grow; p.grav = grav; p.drag = drag;
     return p;
   }
 
@@ -233,18 +244,33 @@ export class Effects {
     this.particle(x, y + 0.05, z, 0, 0.2, 0, 0xe8f2f6, 0.25 * strength + 0.15, 0.5, 1.6, 0, 0.35, this.smokeTex, 3);
   }
 
+  // Feuerball, der zu dunklem Rauch abkühlt, dazu aufsteigende Säule und Staubring am Boden
+  blast(pos, k, n) {
+    const L = this.lightAt(pos.x, pos.y + 1, pos.z), rnd = () => Math.random() - 0.5, cols = [0x5a524a, 0x6b6157, 0x4a443e];
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.283, e = Math.random(), s = (1.5 + Math.random() * 4.5) * k, up = 0.5 + e * 4.5 * k;
+      const p = this.particle(pos.x + rnd() * 0.5 * k, pos.y + 0.4 * k, pos.z + rnd() * 0.5 * k, Math.cos(a) * s * (1 - e * 0.5), up, Math.sin(a) * s * (1 - e * 0.5), cols[i % 3], (1.1 + Math.random() * 0.8) * k, 1.5 + Math.random() * 1.5 + k * 0.6, 1.1 * k, -0.35, 0.92, this.smokeTex, 3.2, false, L);
+      p.heat = p.heat0 = 0.75 + Math.random() * 0.35; p.cool = 0.28 + Math.random() * 0.3 + k * 0.1;
+      p.lit = L.sun * (0.55 + 0.6 * e);
+    }
+    for (let i = 0; i < n * 0.45; i++) {
+      const h = Math.random();
+      const p = this.particle(pos.x + rnd() * 0.8 * k, pos.y + (0.5 + h) * k, pos.z + rnd() * 0.8 * k, rnd() * 1.2 * k, (1.2 + h * 2.6) * k, rnd() * 1.2 * k, 0x756a5e, 1.5 * k, 3 + Math.random() * 1.6 + k, 1.25 * k, -0.25, 0.72, this.smokeTex, 1.1, false, L);
+      p.lit = L.sun * (0.5 + 0.6 * h);
+    }
+    const ring = Math.round(n * 0.7);
+    for (let i = 0; i < ring; i++) {
+      const a = (i + Math.random()) / ring * 6.283, s = (6 + Math.random() * 3) * k;
+      this.particle(pos.x + Math.cos(a) * 0.5, Math.max(0.3, pos.y + 0.2), pos.z + Math.sin(a) * 0.5, Math.cos(a) * s, 0.3 + Math.random() * 0.5, Math.sin(a) * s, 0xb7a68a, 0.7 * k, 1.5 + Math.random() * 0.9, 1.5 * k, -0.05, 0.5, this.smokeTex, 3, false, L);
+    }
+  }
+
   explosion(pos) {
     this.flashLight(pos, 90, 26, 0.5);
-    for (let i = 0; i < 20; i++) {
-      const a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 5;
-      this.particle(pos.x, pos.y + 0.4, pos.z, Math.cos(a) * s, 1 + Math.random() * 5, Math.sin(a) * s, 0xffb060, 1.4 + Math.random(), 0.45 + Math.random() * 0.2, 3.5, -0.5, 1, this.flameTex, 4, true);
-    }
-    for (let i = 0; i < 22; i++) {
-      const a = Math.random() * Math.PI * 2, s = 1 + Math.random() * 3.5;
-      this.particle(pos.x, pos.y + 0.6, pos.z, Math.cos(a) * s, 0.8 + Math.random() * 2.5, Math.sin(a) * s, 0x3e3832, 1.6, 2.8 + Math.random(), 1.8, -0.25, 0.75, this.smokeTex, 1.6);
-    }
-    for (let i = 0; i < 30; i++) this.spark(pos.x, pos.y + 0.3, pos.z, (Math.random() - 0.5) * 22, Math.random() * 14, (Math.random() - 0.5) * 22);
-    this.throwDebris(pos, 10, 6);
+    this.blast(pos, 1, 24);
+    for (let i = 0; i < 7; i++) this.particle(pos.x, pos.y + 0.4, pos.z, (Math.random() - 0.5) * 7, Math.random() * 4, (Math.random() - 0.5) * 7, 0xffb060, 1.5 + Math.random(), 0.16 + Math.random() * 0.12, 8, 0, 1, this.flameTex, 4, true);
+    for (let i = 0; i < 40; i++) this.spark(pos.x, pos.y + 0.3, pos.z, (Math.random() - 0.5) * 22, Math.random() * 14, (Math.random() - 0.5) * 22);
+    this.throwDebris(pos, 14, 6);
     this.ring(pos, 7, 0.4);
     const sc = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 3.8), this.scorchMat);
     sc.rotation.x = -Math.PI / 2; sc.rotation.z = Math.random() * 6; sc.position.set(pos.x, Math.max(0.03, pos.y - 0.05) + 0.01, pos.z);
@@ -253,14 +279,8 @@ export class Effects {
 
   bigExplosion(pos) {
     this.flashLight(pos, 300, 70, 1.2);
-    for (let i = 0; i < 50; i++) {
-      const a = Math.random() * Math.PI * 2, s = 4 + Math.random() * 12;
-      this.particle(pos.x, pos.y + 0.8, pos.z, Math.cos(a) * s, Math.random() * 12, Math.sin(a) * s, 0xffa850, 3 + Math.random() * 2, 0.9 + Math.random() * 0.4, 6, -2, 1, this.flameTex, 3, true);
-    }
-    for (let i = 0; i < 45; i++) {
-      const a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 6;
-      this.particle(pos.x, pos.y + 1.5, pos.z, Math.cos(a) * s, 2 + Math.random() * 7, Math.sin(a) * s, 0x2e2a26, 4, 5 + Math.random() * 2, 3.5, -0.4, 0.85, this.smokeTex, 1.2);
-    }
+    this.blast(pos, 2.7, 64);
+    for (let i = 0; i < 16; i++) this.particle(pos.x, pos.y + 1, pos.z, (Math.random() - 0.5) * 20, Math.random() * 12, (Math.random() - 0.5) * 20, 0xffa850, 4 + Math.random() * 2, 0.3 + Math.random() * 0.25, 14, 0, 1, this.flameTex, 3, true);
     for (let i = 0; i < 80; i++) this.spark(pos.x, pos.y + 0.5, pos.z, (Math.random() - 0.5) * 40, Math.random() * 28, (Math.random() - 0.5) * 40);
     this.throwDebris(pos, 30, 12);
     this.ring(pos, 22, 0.7);
@@ -277,25 +297,16 @@ export class Effects {
   }
 
   smoke(pos, duration) {
-    const group = new THREE.Group();
-    const sprites = [];
-    const n = this.quality === 'low' ? 28 : 46;
+    const sprites = [], n = this.quality === 'low' ? 30 : 48, L = this.lightAt(pos.x, pos.y + 2.2, pos.z);
     for (let i = 0; i < n; i++) {
-      const g = 0.66 + Math.random() * 0.12;
-      const m = new THREE.SpriteMaterial({ map: this.smokeTex, color: new THREE.Color(g, g * 0.98, g * 0.95), transparent: true, depthWrite: false, opacity: 0 });
-      const s = new THREE.Sprite(m);
-      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 3.8;
-      s.userData.target = new THREE.Vector3(Math.cos(a) * r, 0.5 + Math.random() * 2.8, Math.sin(a) * r);
-      s.userData.spin = (Math.random() - 0.5) * 0.12;
-      s.userData.base = 3.2 + Math.random() * 2.6;
-      s.position.set(0, 0.3, 0);
-      s.scale.set(0.5, 0.5, 1);
-      m.rotation = Math.random() * 6;
-      group.add(s); sprites.push(s);
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 3.8, y = 0.5 + Math.random() * 2.8;
+      const t = new THREE.Vector3(pos.x + Math.cos(a) * r, pos.y + y, pos.z + Math.sin(a) * r);
+      // Selbstschatten: was tief in der Wolke auf der sonnenabgewandten Seite liegt, bleibt dunkler
+      const toSun = (Math.cos(a) * r * SUN_DIR.x + (y - 1.9) * SUN_DIR.y * 1.6 + Math.sin(a) * r * SUN_DIR.z) / 3.4, sh = Math.max(0.08, Math.min(1, 0.45 + toSun * 0.8));
+      const g = 0.74 + Math.random() * 0.1, am = 0.7 + 0.3 * sh;
+      sprites.push({ p: new THREE.Vector3(pos.x, pos.y + 0.3, pos.z), target: t, base: 3.2 + Math.random() * 2.6, spin: (Math.random() - 0.5) * 0.12, rot: Math.random() * 6, size: 0.5, r: g, g: g * 0.985, b: g * 0.96, a: 0, add: 0, heat: 0, tile: 0, lit: L.sun * sh, ar: L.r * am, ag: L.g * am, ab: L.b * am });
     }
-    group.position.copy(pos);
-    this.scene.add(group);
-    this.smokes.push({ group, sprites, t: 0, dur: duration });
+    this.smokes.push({ sprites, t: 0, dur: duration });
   }
 
   clear() {
@@ -303,11 +314,10 @@ export class Effects {
     for (const d of this.bloods) d.visible = false;
     for (const s of this.scorches) this.scene.remove(s);
     this.scorches = [];
-    for (const s of this.smokes) this.scene.remove(s.group);
     this.smokes = [];
     for (const d of this.debris) this.scene.remove(d.m);
     this.debris = [];
-    for (const p of this.parts) { p.s.visible = false; p.life = 0; }
+    for (const p of this.parts) p.life = 0;
     for (const s of this.sparks) s.life = 0;
   }
 
@@ -343,16 +353,15 @@ export class Effects {
     for (const p of this.parts) {
       if (p.life <= 0) continue;
       p.life -= dt;
-      if (p.life <= 0) { p.s.visible = false; continue; }
+      if (p.life <= 0) continue;
       p.vel.y -= p.grav * dt;
-      p.s.position.addScaledVector(p.vel, dt);
-      if (p.s.position.y < 0.02 && p.grav > 0) { p.s.position.y = 0.02; p.vel.set(0, 0, 0); }
+      p.p.addScaledVector(p.vel, dt);
+      if (p.p.y < 0.02 && p.grav > 0) { p.p.y = 0.02; p.vel.set(0, 0, 0); }
       p.vel.multiplyScalar(Math.max(0, 1 - dt * p.drag));
-      const sc = p.s.scale.x + p.grow * dt;
-      p.s.scale.set(sc, sc, 1);
-      p.s.material.rotation += p.spin * dt;
-      const k = p.life / p.max;
-      p.s.material.opacity = p.a0 * Math.min(1, k * 1.6);
+      p.size += p.grow * dt;
+      p.rot += p.spin * dt;
+      p.a = p.a0 * Math.min(1, p.life / p.max * 1.6);
+      if (p.heat0) p.heat = Math.max(0, p.heat0 * (1 - (p.max - p.life) / p.cool));
     }
     // Trümmer
     for (let i = this.debris.length - 1; i >= 0; i--) {
@@ -383,15 +392,27 @@ export class Effects {
       s.t += dt;
       const fadeIn = Math.min(1, s.t / 1.2), fadeOut = Math.min(1, Math.max(0, (s.dur - s.t) / 3));
       const grow = Math.min(1, s.t / 2.5);
-      for (const spr of s.sprites) {
-        spr.position.lerp(spr.userData.target, Math.min(1, dt * 1.1));
-        spr.position.y += Math.sin(s.t * 0.4 + spr.userData.base) * dt * 0.03;
-        const sz = spr.userData.base * (0.25 + 0.75 * grow) * (1 + (1 - fadeOut) * 0.3);
-        spr.scale.set(sz, sz, 1);
-        spr.material.opacity = 0.9 * fadeIn * fadeOut;
-        spr.material.rotation += dt * spr.userData.spin;
+      for (const e of s.sprites) {
+        e.p.lerp(e.target, Math.min(1, dt * 1.1));
+        e.p.y += Math.sin(s.t * 0.4 + e.base) * dt * 0.03;
+        e.size = e.base * (0.25 + 0.75 * grow) * (1 + (1 - fadeOut) * 0.3);
+        e.a = 0.92 * fadeIn * fadeOut;
+        e.rot += dt * e.spin;
       }
-      if (s.t > s.dur) { this.scene.remove(s.group); this.smokes.splice(i, 1); }
+      if (s.t > s.dur) this.smokes.splice(i, 1);
     }
   }
+
+  // vor dem Zeichnen: sichtbare Wolken sortiert in die Puffer schreiben
+  draw(cam, fog) {
+    const B = this._big, S = this._small; B.length = S.length = 0;
+    for (const p of this.parts) if (p.life > 0) (p.big ? B : S).push(p);
+    for (const s of this.smokes) for (const e of s.sprites) if (e.a > 0.004) B.push(e);
+    if (this.warm) { const q = { p: cam.position.clone(), size: 0, r: 0, g: 0, b: 0, a: 0, rot: 0, add: 0, heat: 0, tile: 0, lit: 0, ar: 0, ag: 0, ab: 0 }; B.push(q); S.push(q); }
+    fxU.sunV.value.copy(SUN_DIR).transformDirection(cam.matrixWorldInverse);
+    fxU.nf.value.set(cam.near, cam.far);
+    if (fog) fxU.fog.value.set(fog.color.r, fog.color.g, fog.color.b, fog.density);
+    this.small.write(S, cam.position); this.big.write(B, cam.position);
+  }
+  get active() { return this.big.n > 0; }
 }

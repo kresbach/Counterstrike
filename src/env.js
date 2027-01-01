@@ -5,12 +5,18 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import { TaaPass, beginView, endView } from './taa.js';
+import { ssrFrame } from './ssr.js';
+import { fxU } from './puffs.js';
 import { createGradePass, SunPass } from './realism.js';
 import { skyNodeMaterial } from './gpu.js';
 import { uniform } from 'three/tsl';
 import { MAP, heightAtWorld } from './map.js';
 import { noiseTexture } from './noise.js';
+import { giEye } from './gi.js';
 
 // etwas tiefer stehende Sonne: längere Schatten, mehr Plastizität
 export const SUN_DIR = new THREE.Vector3(0.62, 0.57, 0.38).normalize();
@@ -111,7 +117,7 @@ export function createLights(scene, quality) {
   sun.shadow.radius = 2;
   scene.add(sun, sun.target);
   // Rückseitiges Füll-Licht (Himmelsreflexion von Sandwänden)
-  const bounce = new THREE.DirectionalLight(0xffd8a8, 0.55);
+  const bounce = new THREE.DirectionalLight(0xffd8a8, 0.3);
   bounce.position.copy(SUN_DIR).multiplyScalar(-1).setY(0.3);
   scene.add(bounce);
   return {
@@ -132,11 +138,42 @@ export function createLights(scene, quality) {
   };
 }
 
-export function createComposer(renderer, scene, camera, vmScene, vmCamera, quality, sky) {
+// Wolken (Rauch, Feuer, Staub): in halber Auflösung zeichnen (spart viel, sie überdecken oft den ganzen Bildschirm),
+// Verdeckung und weiche Übergänge aus dem Tiefenbild, dann über das Bild legen
+class FxPass extends Pass {
+  constructor(effects, camera, taa, w, h) {
+    super(); this.needsSwap = false; this.fx = effects; this.camera = camera; this.taa = taa;
+    this.rt = new THREE.WebGLRenderTarget(w >> 1, h >> 1, { type: THREE.HalfFloatType, depthBuffer: false });
+    this.quad = new FullScreenQuad(new THREE.ShaderMaterial({
+      uniforms: { t: { value: this.rt.texture } }, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: 'uniform sampler2D t; varying vec2 vUv; void main(){ gl_FragColor = texture2D(t, vUv); }',
+      depthTest: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    }));
+  }
+  setSize(w, h) { this.rt.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1)); fxU.res.value.set(this.rt.width, this.rt.height); }
+  render(renderer, writeBuffer, readBuffer) {
+    if (!this.fx.active) return;
+    fxU.depth.value = this.taa.depth.value;
+    fxU.res.value.set(this.rt.width, this.rt.height);
+    const ca = renderer.getClearAlpha();
+    renderer.setRenderTarget(this.rt); renderer.setClearAlpha(0); renderer.clear(true, false, false); renderer.setClearAlpha(ca);
+    renderer.render(this.fx.fxScene, this.camera);
+    renderer.setRenderTarget(readBuffer);
+    this.quad.render(renderer);
+  }
+}
+
+export function createComposer(renderer, scene, camera, vmScene, vmCamera, quality, sky, effects) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: quality === 'ultra' ? 4 : 0 });
+  rt.depthTexture = new THREE.DepthTexture(size.x, size.y); rt.depthTexture.type = THREE.UnsignedIntType;
   const composer = new EffectComposer(renderer, rt);
+  // eigenes Tiefenbild je Puffer (Kopien teilen sich sonst denselben Speicher)
+  composer.renderTarget2.depthTexture = new THREE.DepthTexture(size.x, size.y); composer.renderTarget2.depthTexture.type = THREE.UnsignedIntType;
   const main = new RenderPass(scene, camera);
+  // Tiefe nur nach dem Hauptbild aus dem Mehrfachpuffer übertragen: spätere Durchgänge würden sie mit verworfenen Werten überschreiben
+  const mainRender = main.render;
+  main.render = function (r, w, t, ...a) { t.resolveDepthBuffer = true; mainRender.call(this, r, w, t, ...a); t.resolveDepthBuffer = false; };
   composer.addPass(main);
   let gtao = null;
   // Umgebungsverdeckung nur auf „Ultra“ (kostet viel Leistung)
@@ -150,8 +187,13 @@ export function createComposer(renderer, scene, camera, vmScene, vmCamera, quali
     gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
     composer.addPass(gtao);
   }
+  const taa = new TaaPass(size.x, size.y); composer.addPass(taa);
+  const fx = new FxPass(effects, camera, taa, size.x, size.y); composer.addPass(fx);
   const vm = new RenderPass(vmScene, vmCamera);
   vm.clear = false; vm.clearDepth = true;
+  const vmRender = vm.render;
+  // RenderPass löscht die Tiefe, bevor es den Puffer wechselt: hier vorher umschalten
+  vm.render = function (...a) { renderer.setRenderTarget(a[2]); giEye.value.w = 1; vmRender.apply(this, a); giEye.value.w = 0; };
   composer.addPass(vm);
   // Sonnenstrahlen + Bereinigung ungültiger Pixel (NaN/Inf), bevor das Glühen sie zu schwarzen Balken verschmiert
   const sun = new SunPass(scene, camera, sky, SUN_DIR);
@@ -159,17 +201,27 @@ export function createComposer(renderer, scene, camera, vmScene, vmCamera, quali
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.28, 0.5, 0.92);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
-  if (quality !== 'ultra') composer.addPass(new SMAAPass(size.x, size.y));
-  const grade = createGradePass(quality === 'ultra' ? 0.2 : 0.28);
+  // Welt ist durch TAA geglättet; FXAA glättet die Ego-Waffe
+  const fxaa = new ShaderPass(FXAAShader);
+  fxaa.uniforms.resolution.value.set(1 / size.x, 1 / size.y);
+  if (quality !== 'ultra') composer.addPass(fxaa);
+  const grade = createGradePass(quality === 'ultra' ? 0.5 : 0.65);
   grade.uniforms.res.value.set(size.x, size.y);
   composer.addPass(grade);
   return {
-    composer, vm, gtao, grade,
+    composer, vm, gtao, grade, taa, fx,
+    render(dt) {
+      const r = composer.renderTarget1;
+      beginView(camera, r.width, r.height); ssrFrame();
+      try { composer.render(dt); } finally { endView(camera); }
+    },
     setSize(w, h) {
-      composer.setSize(w, h);
+      // Zwischenbilder müssen der automatischen Auflösung folgen (der Composer merkt sich sonst das Verhältnis vom Start)
       const pr = renderer.getPixelRatio();
+      composer._pixelRatio = pr; composer.setSize(w, h);
       if (gtao) gtao.setSize(w * pr * aoScale, h * pr * aoScale);
       if (sun) sun.setSize(w * pr, h * pr);
+      fxaa.uniforms.resolution.value.set(1 / (w * pr), 1 / (h * pr));
       grade.uniforms.res.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
     },
   };

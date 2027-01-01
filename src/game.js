@@ -15,9 +15,11 @@ import { Voice } from './voice.js';
 import { ViewModel, buildGun } from './guns.js';
 import { createSky, makeEnvironment, createLights, createComposer, createDust, createBlobs, SUN_DIR } from './env.js';
 import { setAnisotropy, snowLayer } from './textures.js';
-import { setRealismQuality } from './realism.js';
+import { setRealismQuality, setRealismGpu } from './realism.js';
 import { createGpuPost, watchGpu, checkFrame } from './gpu.js';
 import { buildWorld } from './world.js';
+import { setSsr } from './ssr.js';
+import { GiLight, GiLightNode, giAt, giEye } from './gi.js';
 import { Effects } from './effects.js';
 import { HUD } from './hud.js';
 import { Sound } from './audio.js';
@@ -27,6 +29,7 @@ import { KillCam, KC } from './killcam.js';
 import { ShadowCache } from './shadowcache.js';
 import { updateOcclusion, boxHidden } from './occlusion.js';
 
+const _gi = [0, 0, 0, 0];
 const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _bx = new THREE.Box3();
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 const HIT_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 };
@@ -63,7 +66,7 @@ export class Game {
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.autoClear = false;
     setAnisotropy(Q === 'low' ? 2 : Math.min(16, this.gpu ? this.renderer.getMaxAnisotropy() : this.renderer.capabilities.getMaxAnisotropy()));
-    setRealismQuality(Q);
+    setRealismQuality(Q); setRealismGpu(this.gpu); setSsr(Q === 'ultra', this.gpu);
     this.scene = new THREE.Scene();
     // exponentieller Dunst: entfernte Gebäude verblassen natürlich (Luftperspektive)
     this.scene.fog = new THREE.FogExp2(...(MAP.fog || [0xd6cab4, 0.0026]));
@@ -82,6 +85,7 @@ export class Game {
     }
     this.lights.follow(new THREE.Vector3(60, 0, 64));
     this.world = buildWorld(this.scene, Q) || {};
+    if (this.gpu) { this.renderer.library.addLight(GiLightNode, GiLight); this.scene.add(new GiLight()); }
     this.props = new Props(this, this.scene);
     this.shadowBump = 0;
     // Schneefall: drei durchsichtige Zylinder um die Kamera mit nach unten wandernder Flockentextur
@@ -99,14 +103,15 @@ export class Game {
     // weiche Kontaktschatten unter Figuren (ein einziger Zeichenaufruf)
     this.blobs = Q === 'low' ? null : createBlobs(this.scene);
     this.dust = Q === 'low' ? null : createDust(this.scene);
-    this.effects = new Effects(this.scene, Q);
+    this.effects = new Effects(this.scene, Q, this.gpu);
+    if (!this.gpu || Q === 'low') this.effects.init(Q !== 'low');
     this.effects.camPos = this.camera.position;
     this.viewmodel = new ViewModel();
     this.viewmodel.setEnvironment(this.scene.environment);
     if (this.gpu) this.lights.sun.shadow.autoUpdate = false;
     this.shadowCache = Q === 'low' ? null : new ShadowCache(this);
     this.shadowSig = null; this.shadowAt = -1; this.shadowFrame = -9;
-    this.post = Q === 'low' || this.gpu ? null : createComposer(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q, this.sky);
+    this.post = Q === 'low' || this.gpu ? null : createComposer(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q, this.sky, this.effects);
     this.hud = new HUD(this);
     this.entities = [];
     this.drops = [];
@@ -132,7 +137,7 @@ export class Game {
     this.setupTeams();
     // WebGPU: Nachbearbeitung erst nach dem Aufbau aller Figuren anlegen
     if (this.gpu && Q !== 'low') {
-      this.post = createGpuPost(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q, SUN_DIR);
+      this.post = createGpuPost(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q, SUN_DIR, this.effects);
       // Durchgänge in Zwischenpuffer müssen Farbe und Tiefe selbst löschen; Ego-Waffe vor transparentem Grund
       this.renderer.autoClear = true;
       this.renderer.setClearColor(0x000000, 0);
@@ -198,9 +203,11 @@ export class Game {
     this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
     try {
       this.renderer.compile(this.scene, this.camera);
-      if (this.post) this.post.composer.render(0.016);
+      this.effects.warm = true; this.effects.draw(this.camera, this.scene.fog);
+      if (this.post) this.post.render(0.016);
       else this.renderer.render(this.scene, this.camera);
     } catch (err) { console.warn(err); }
+    this.effects.warm = false;
     for (const o of hidden) o.visible = false;
     this.renderer.compile(this.viewmodel.scene, this.viewmodel.camera);
     this.viewmodel.warm(false);
@@ -232,10 +239,12 @@ export class Game {
     this.viewmodel.warm(true);
     try {
       // (compileAsync von three r170 scheitert an transparenten Objekten: stattdessen einmal zeichnen)
+      this.effects.warm = true; this.effects.draw(this.camera, this.scene.fog);
       if (this.post) this.post.render(true);
       else { this.renderer.render(this.scene, this.camera); this.renderer.render(this.viewmodel.scene, this.viewmodel.camera); }
       await new Promise((r) => requestAnimationFrame(r));
     } catch (err) { console.warn(err); }
+    this.effects.warm = false;
     this.viewmodel.warm(false);
     for (const o of hidden) o.visible = false;
   }
@@ -1633,11 +1642,14 @@ export class Game {
       const vm = this.viewmodel;
       vm.sun.position.copy(SUN_DIR).applyQuaternion(tmpQ.copy(cam.quaternion).invert());
       vm.sun.intensity = 0.25 + 2.4 * this.vmLit;
-      vm.hemi.intensity = 0.75 + 0.35 * this.vmLit;
+      vm.hemi.intensity = (0.75 + 0.35 * this.vmLit) * (this.gpu ? 0.45 + 0.65 * giAt(eye.x, eye.y, eye.z, _gi)[3] : 1);
       this.viewmodel.setWeapon(v);
       this.viewmodel.update(dt, v, this.now, this.mouseDX, this.mouseDY);
     }
     if (this.blobs) this.blobs.update(this.entities);
+    cam.updateMatrixWorld();
+    this.effects.draw(cam, this.scene.fog);
+    giEye.value.set(cam.position.x, cam.position.y, cam.position.z, 0);
     this.updateLods(cam.position);
     this.updateShadowCache(lightMoved);
     this.adaptResolution(dt);
@@ -1646,13 +1658,15 @@ export class Game {
     } else if (this.post) {
       this.post.vm.enabled = showVm;
       this.post.grade.uniforms.time.value = this.now;
-      this.post.composer.render(dt);
+      this.post.render(dt);
     } else {
       this.renderer.clear();
       this.renderer.render(this.scene, cam);
       if (showVm) {
         this.renderer.clearDepth();
+        giEye.value.w = 1;
         this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+        giEye.value.w = 0;
       }
     }
     this.mouseDX = 0; this.mouseDY = 0;

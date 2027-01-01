@@ -1,5 +1,6 @@
 // Realistischere Spielfiguren mit Gelenkskelett, IK-Armen/-Beinen und Ausrüstung.
 // Körper, Kleidung und Köpfe kommen als weich gewichtete Netze aus bodymesh.js, Ausrüstung als Einzelteile dazu.
+import { giPatch } from './gi.js';
 import * as THREE from 'three';
 import { vcNodes } from './gpu.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -134,6 +135,7 @@ function vcMaterial(key, src) {
   if (!m) {
     m = new THREE.MeshStandardMaterial({ map: src.map, normalMap: src.normalMap, roughnessMap: src.roughnessMap, metalnessMap: src.metalnessMap, normalScale: src.normalScale.clone(), side: src.side, vertexColors: true, roughness: 1, metalness: 1 });
     m.onBeforeCompile = (sh) => {
+      giPatch(sh);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 rm;\nvarying vec2 vRM;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRM = rm;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vRM;')

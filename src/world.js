@@ -8,6 +8,9 @@ import { W, H, cellAt, cellH, SITES, roofAt, ROOF_H, MAP, PLATFORM, ceilAt, ladd
 import { MapDeco, decoMats, farWindowTex, style } from './mapdeco.js';
 import * as TX from './textures.js';
 import { weather } from './realism.js';
+import { bakeGI } from './gi.js';
+import { reflective } from './ssr.js';
+import { wetNode } from './gpu.js';
 
 // ---------------- Hilfen ----------------
 function hsh(a, b, c = 0) {
@@ -158,6 +161,22 @@ const plainTex = () => { const t = new THREE.DataTexture(new Uint8Array([255, 25
 let TH = THEMES.wueste;
 let MD = null; // Kartencharakter (mapdeco.js)
 
+// mittlere Farbe eines Materials (linear)
+function meanColor(m) {
+  const c = m.color, out = [c.r, c.g, c.b];
+  try {
+    const im = m.map && m.map.image;
+    if (im && !m.map.isDataTexture) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 8;
+      const g = cv.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, 8, 8);
+      const d = g.getImageData(0, 0, 8, 8).data, s = [0, 0, 0];
+      for (let i = 0; i < 256; i += 4) for (let k = 0; k < 3; k++) s[k] += (d[i + k] / 255) ** 2.2 / 64;
+      for (let k = 0; k < 3; k++) out[k] *= s[k];
+    }
+  } catch { /* ohne Bild: nur Materialfarbe */ }
+  return out.map((v) => Math.min(0.85, v));
+}
+
 export function buildWorld(scene, quality) {
   LODS = [];
   TH = THEMES[MAP.theme] || THEMES.wueste;
@@ -218,11 +237,19 @@ export function buildWorld(scene, quality) {
   weather(mats.stoneV, 'wall', P(T.stone, 0.03)); weather(mats.stone, 'wall', P(T.stone, 0.03));
   weather(mats.doorV, 'wall', P(T.door, 0.01)); weather(mats.door, 'wall', P(T.door, 0.01));
   weather(mats.roofTop, 'wall', P(T.concrete, 0.008)); weather(mats.concrete, 'wall', P(T.concrete, 0.008));
-  weather(mats.sandF, 'ground', P(T.sand, TH.temple ? 0.006 : 0.018)); weather(mats.cobF, 'ground', P(T.cobbles, 0.04));
+  const wetF = quality === 'ultra' ? 0.62 : 0; // Ultra: feuchte Stellen auf Platten und Asphalt spiegeln
+  weather(mats.sandF, 'ground', P(T.sand, TH.temple ? 0.006 : 0.018), TH.ground === 'asphalt' ? wetF : 0); weather(mats.cobF, 'ground', P(T.cobbles, 0.04));
   weather(mats.conF, 'ground', P(T.concrete, 0.008)); weather(mats.grassF, 'ground', P(T.grass, 0.012));
   // Dschungelboden: dunkle Erde im Mauerschatten sonst fast schwarz -> aufhellen
   if (TH.temple) { mats.sandF.color.setScalar(1.3); mats.grassF.color.multiplyScalar(1.25); mats.sandF.normalScale.set(0.45, 0.45); mats.grassF.normalScale.set(0.45, 0.45); }
-  weather(mats.flagV, 'ground', P(T.flag, 0.025)); weather(mats.flagF, 'ground', P(T.flag, 0.025));
+  weather(mats.flagV, 'ground', P(T.flag, 0.025)); weather(mats.flagF, 'ground', P(T.flag, 0.025), wetF);
+  if (wetF) {
+    const k = 'smoothstep(0.55, 0.75, rf(vWPos.xz * 0.16 + 13.0)) * 0.75';
+    reflective(mats.flagF, k, wetNode(), 0.75);
+    if (TH.ground === 'asphalt') reflective(mats.sandF, k, wetNode(), 0.75);
+    mats.shallow.opacity = 0.8; mats.shallow.ior = mats.river.ior = 1.9; mats.water.metalness = 0.6;
+    for (const w of ['river', 'shallow', 'water']) reflective(mats[w]);
+  }
   if (mats.balF) weather(mats.balF, 'ground', P(TX.ballast(), 0.03));
   // Schnee: Pflaster und Platten mit leichtem Schneeschleier
   if (TH.firs) { mats.cobF.color.set(0xe4e8ec); mats.flagF.color.set(0xe0e4e8); }
@@ -511,14 +538,15 @@ export function buildWorld(scene, quality) {
     for (const [dx, dz, w] of AO_PTS) s += w * occAt(Math.floor((px + dx) / CELL), Math.floor((pz + dz) / CELL));
     return 1 - 0.9 * s / 4;
   };
+  const groundKey = new Array(W * H).fill('sandF');
   for (let cz = 0; cz < H; cz++) for (let cx = 0; cx < W; cx++) {
     const ch = cellAt(cx, cz);
     if (isWallCh(ch) || ch === 'w' || PLATFORM.has(ch) || ch === 'r') continue;
-    const key = ch === 'g' ? 'grassF' : roofAt(cx, cz) || MAP.concrete(cx, cz) ? 'conF' : MAP.ballast && MAP.ballast(cx, cz) ? 'balF' : flagged(cx, cz) ? 'flagF' : paved(cx, cz) ? 'cobF' : 'sandF';
+    const key = groundKey[cz * W + cx] = ch === 'g' ? 'grassF' : roofAt(cx, cz) || MAP.concrete(cx, cz) ? 'conF' : MAP.ballast && MAP.ballast(cx, cz) ? 'balF' : flagged(cx, cz) ? 'flagF' : paved(cx, cz) ? 'cobF' : 'sandF';
     const x0 = cx * CELL, z0 = cz * CELL;
     const sc = key === 'cobF' ? 1 / 3 : key === 'sandF' ? 1 / 5 : key === 'flagF' ? 1 / 2.5 : key === 'balF' ? 1 / 2 : 1 / 3;
     const wetK = ch === 'a' ? 0.5 : ch === 'e' || ch === 'E' ? 0.35 : 1;
-    const base = wetK * (roofAt(cx, cz) ? 0.6 : 1);
+    const base = wetK * (roofAt(cx, cz) ? 0.8 : 1);
     // nur Zellen neben Bauteilen fein unterteilen
     let near = false;
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (occAt(cx + dx, cz + dz) > 0) near = true;
@@ -643,7 +671,22 @@ export function buildWorld(scene, quality) {
   }
   const ups = MD.updates;
   initOcclusion();
-  return { lights: pl, tiled: big.map(tileMesh).filter(Boolean), lods: [...(deco.lods || []), ...LODS], update: (now, cam, snd) => { for (const u of ups) u(now, cam, snd); } };
+  // ---------- Indirektes Licht ----------
+  const avg = new Map();
+  const colorOf = (key) => {
+    if (!avg.has(key)) avg.set(key, meanColor(mats[key]));
+    return avg.get(key);
+  };
+  const giMs = bakeGI((h) => {
+    const cx = Math.floor((h.x - h.nx * 0.05) / CELL), cz = Math.floor((h.z - h.nz * 0.05) / CELL);
+    if (h.cell === '.' || (h.ny > 0.5 && h.y < 0.05)) return colorOf(groundKey[cz * W + cx] || 'sandF');
+    if (h.cell === 'r') return colorOf('concrete');
+    if (h.cell === 'C' || h.cell === 'x' || h.cell === 'm') return colorOf('wood');
+    if (h.cell === 'D' || h.cell === 'O') return colorOf('door');
+    if (h.ny > 0.5) return colorOf('roofTop');
+    return colorOf(plasterKey(cx, cz));
+  }, pl);
+  return { giMs, lights: pl, tiled: big.map(tileMesh).filter(Boolean), lods: [...(deco.lods || []), ...LODS], update: (now, cam, snd) => { for (const u of ups) u(now, cam, snd); } };
 }
 
 // ---------------- Deko an Wandflächen ----------------

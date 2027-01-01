@@ -56,6 +56,16 @@ const pointLightSkip = {
       // erstes Vorkommen = Schleife über die Punktlichter
       contents: patch(await fs.promises.readFile(args.path, 'utf8'), 'RE_Direct( directLight,', 'if ( directLight.visible ) RE_Direct( directLight,', 'pointlight-glsl'), loader: 'js',
     }));
+    // Umgebungslicht im Freien voll, in Innenräumen gedämpft (src/gi.js); Spiegelungen auf Wasser (src/ssr.js)
+    b.onLoad({ filter: /[\\/]EnvironmentNode\.js$/ }, async (args) => {
+      let src = await fs.promises.readFile(args.path, 'utf8');
+      src = patch(src, 'builder.context.radiance.addAssign( isolateRadiance );', `const giR = builder.giRad ? isolateRadiance.mul( builder.giRad ) : isolateRadiance;
+		const ssr = material.userData.ssrNode ? material.userData.ssrNode.toVar() : null;
+		builder.context.radiance.addAssign( ssr ? ssr.a.mix( giR, ssr.rgb ) : giR );`, 'env-radiance');
+      src = patch(src, 'iblIrradiance.addAssign( isolateIrradiance );', 'iblIrradiance.addAssign( builder.giSky ? isolateIrradiance.mul( builder.giSky ) : isolateIrradiance );', 'env-irradiance');
+      src = patch(src, 'clearcoatRadiance.addAssign( isolateClearcoatRadiance );', 'clearcoatRadiance.addAssign( ssr ? ssr.a.mix( isolateClearcoatRadiance, ssr.rgb ) : isolateClearcoatRadiance );', 'env-clearcoat');
+      return { contents: src, loader: 'js' };
+    });
     b.onLoad({ filter: /PointLightNode\.js$/ }, async (args) => {
       let src = await fs.promises.readFile(args.path, 'utf8');
       src = patch(src, "import { Fn } from '../tsl/TSLBase.js';", "import { Fn, If } from '../tsl/TSLBase.js';", 'pointlight-import');

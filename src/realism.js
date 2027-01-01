@@ -110,7 +110,10 @@ let POM_ON = true;
 export function setRealismQuality(q) { POM_ON = q !== 'low'; }
 
 // kind: 'wall' | 'ground' | 'generic'; pom: { tex: Höhenkarte, depth: Tiefe in Metern }
-export function weather(mat, kind = 'generic', pom = null) {
+// wet: zusätzliche Glätte feuchter Stellen (spiegelnde Böden auf Ultra)
+let GPU_ON = false;
+export function setRealismGpu(v) { GPU_ON = v; }
+export function weather(mat, kind = 'generic', pom = null, wet = 0) {
   const prev = mat.onBeforeCompile;
   const usePom = !!(pom && pom.tex && POM_ON && mat.map);
   if (usePom) {
@@ -142,18 +145,18 @@ export function weather(mat, kind = 'generic', pom = null) {
       fs = fs.replace('#include <map_fragment>', '#include <map_fragment>\n' + look);
       if (mat.normalMap) fs = fs.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + NORMAL_FADE);
     }
-    if (kind === 'ground') fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + GROUND_ROUGH);
+    if (kind === 'ground') fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + GROUND_ROUGH.replace('wet * 0.18', 'wet * ' + (0.18 + wet).toFixed(2)));
     sh.fragmentShader = fs;
   };
-  mat.customProgramCacheKey = () => 'weather-' + kind + (usePom ? '-pom' : '');
+  mat.customProgramCacheKey = () => (GPU_ON && mat.userData.gpuKey) || 'weather-' + kind + (usePom ? '-pom' : '') + wet;
   // dieselbe Verwitterung als Node-Shader für den WebGPU-Renderer (von WebGL ignoriert)
-  weatherNodes(mat, kind);
+  weatherNodes(mat, kind, GPU_ON && usePom ? pom : null, wet);
   mat.needsUpdate = true;
   return mat;
 }
 
 // Farbkorrektur im Ausgaberaum (nach Tone-Mapping)
-export function createGradePass(sharp = 0.45) {
+export function createGradePass(sharp = 0.9) {
   const pass = new ShaderPass({
     uniforms: { tDiffuse: { value: null }, time: { value: 0 }, res: { value: new THREE.Vector2(1280, 720) }, sharp: { value: sharp } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',

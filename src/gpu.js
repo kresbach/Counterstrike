@@ -5,12 +5,14 @@ import * as THREE from 'three';
 import {
   Fn, float, vec2, vec3, vec4, uniform, attribute, texture, uv, positionWorld, positionLocal, cameraPosition,
   mix, smoothstep, dot, sin, fract, floor, pow, clamp, max, min, abs, length, normalize, cross, exp, If, Loop, Break,
-  materialColor, materialRoughness, materialMetalness, normalMap, normalView, pass, screenUV, renderOutput, step, convertToTexture,
+  materialColor, materialRoughness, materialMetalness, normalMap, normalView, pass, screenUV, renderOutput, step, convertToTexture, materialReference,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { noiseTexture } from './noise.js';
+import { TaaNode, gpuHistory, beginView, endView } from './taa.js';
+import { ssrFrame } from './ssr.js';
 
 
 // ---------------- Renderer ----------------
@@ -73,13 +75,55 @@ function lookNode(kind, base) {
 // in einem Shader die Texturplätze durcheinander (Höhenkarte statt Farbtextur). Farbe, Normalen und
 // Rauheit laufen daher über die Materialreferenzen (materialColor usw.), die je Material korrekt
 // gebunden werden; das spart zudem die teure Parallax-Schleife.
-export function weatherNodes(mat, kind) {
-  mat.colorNode = vec4(lookNode(kind, materialColor.rgb), materialColor.a);
+// Parallax (Tiefe in Fugen und Steinen), gleiche Rechnung wie POM in realism.js
+function pomUv(pom) {
+  const hm = texture(pom.tex);
+  return Fn(() => {
+    const U = uv().toVar(), out = vec3(U, 1).toVar();
+    const Vw = cameraPosition.sub(positionWorld), dist = length(Vw).toVar(), fade = float(1).sub(smoothstep(9, 22, dist)).toVar();
+    const dp1 = positionWorld.dFdx().toVar(), dp2 = positionWorld.dFdy().toVar(), du1 = U.dFdx().toVar(), du2 = U.dFdy().toVar();
+    const nc = cross(dp1, dp2).toVar();
+    If(fade.greaterThan(0).and(dot(nc, nc).greaterThan(1e-16)), () => {
+      const V = Vw.div(dist).toVar(), N = normalize(nc).toVar();
+      N.assign(dot(N, V).lessThan(0).select(N.negate(), N));
+      const d2p = cross(dp2, N).toVar(), d1p = cross(N, dp1).toVar(), det = dot(dp1, d2p).toVar();
+      If(abs(det).greaterThan(1e-14), () => {
+        const gu = d2p.mul(du1.x).add(d1p.mul(du2.x)).div(det), gv = d2p.mul(du1.y).add(d1p.mul(du2.y)).div(det);
+        const vn = max(dot(V, N), 0.18).toVar();
+        const L = mix(12, 6, vn).toVar(), dl = float(1).div(L).toVar();
+        const dOff = vec2(dot(gu, V.negate()), dot(gv, V.negate())).mul(fade.mul(pom.depth).div(vn)).mul(dl).toVar();
+        const H = (p) => float(1).sub(hm.uv(p).grad(du1, du2).r);
+        const q = U.toVar(), cd = float(0).toVar(), hd = H(q).toVar();
+        Loop(12, () => {
+          If(cd.greaterThanEqual(hd).or(cd.greaterThanEqual(0.999)), () => { Break(); });
+          q.addAssign(dOff); cd.addAssign(dl); hd.assign(H(q));
+        });
+        const pv = q.sub(dOff).toVar(), after = hd.sub(cd), before = H(pv).sub(cd.sub(dl));
+        const r = mix(q, pv, clamp(after.div(after.sub(before).add(1e-5)), 0, 1)).toVar();
+        out.assign(vec3(r, float(1).sub(H(r).mul(0.35).mul(fade))));
+      });
+    });
+    return out;
+  })();
+}
+export function weatherNodes(mat, kind, pom = null, wetK = 0) {
+  let base = materialColor.rgb;
+  if (pom && mat.map) {
+    // Materialien mit gleichem Schlüssel teilen sich in three auch die gebundenen Texturen: Höhenkarte gehört daher in den Schlüssel
+    const p = pomUv(pom).toVar(), du1 = uv().dFdx(), du2 = uv().dFdy();
+    const key = 'weather-' + kind + '-pom-' + pom.tex.uuid + '-' + mat.map.uuid + wetK + (mat.vertexColors ? 'v' : '');
+    mat.userData.gpuKey = key;
+    base = materialReference('color', 'color').mul(texture(mat.map).uv(p.xy).grad(du1, du2).rgb).mul(p.z);
+    if (mat.normalMap) mat.normalNode = normalMap(texture(mat.normalMap).uv(p.xy).grad(du1, du2), materialReference('normalScale', 'vec2'));
+  }
+  mat.colorNode = vec4(lookNode(kind, base), pom ? 1 : materialColor.a);
   if (kind === 'ground') {
     const wet = smoothstep(0.55, 0.75, rf(positionWorld.xz.mul(0.16).add(13)));
-    mat.roughnessNode = clamp(materialRoughness.sub(wet.mul(0.18)), 0.05, 1);
+    mat.roughnessNode = clamp(materialRoughness.sub(wet.mul(0.18 + wetK)), 0.05, 1);
   }
 }
+
+export const wetNode = () => smoothstep(0.55, 0.75, rf(positionWorld.xz.mul(0.16).add(13))).mul(0.75);
 
 // Figuren: Rauheit/Metall pro Vertex (Attribut „rm“)
 export function vcNodes(mat) {
@@ -118,7 +162,7 @@ export function skyNodeMaterial(sunDir, timeU, L) {
 
 // ---------------- Nachbearbeitung ----------------
 // Szene → (GTAO auf Ultra) → Ego-Waffe → Sonnenstrahlen → Glühen → Tone-Mapping → FXAA → Farbkorrektur/Schärfe
-export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, quality, sunDir) {
+export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, quality, sunDir, effects) {
   const post = new THREE.PostProcessing(renderer);
   post.outputColorTransform = false;
   const scenePass = pass(scene, camera, { samples: 0 });
@@ -136,6 +180,18 @@ export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, qualit
     };
     col = vec4(col.rgb.mul(aoNode.getTextureNode().r), 1);
   }
+  // Kantenglättung über mehrere Bilder (taa.js); liefert zugleich das Bild für Spiegelungen
+  const taa = new TaaNode(quality === 'ultra' ? convertToTexture(col) : col, depth);
+  col = THREE.nodeObject(taa).getTextureNode();
+  // Wolken (Rauch, Feuer, Staub) in halber Auflösung, weich an Flächen
+  effects.init(true, texture(gpuHistory().texture));
+  const fxPass = pass(effects.fxScene, camera, { samples: 0 });
+  const fxSize = fxPass.setSize, fxUpd = fxPass.updateBefore;
+  fxPass.setSize = function (w, h) { fxSize.call(this, Math.max(2, Math.round(w / 2)), Math.max(2, Math.round(h / 2))); };
+  const fxOn = uniform(0);
+  fxPass.updateBefore = function (f) { if (effects.active) fxUpd.call(this, f); };
+  const fxCol = fxPass.getTextureNode('output');
+  col = vec4(mix(col.rgb, col.rgb.mul(float(1).sub(fxCol.a)).add(fxCol.rgb), fxOn), 1);
   // Ego-Waffe als eigener Durchgang (eigene Kamera), per Deckkraft darübergelegt
   const vmPass = pass(vmScene, vmCamera, { samples: 0 });
   const vmCol = vmPass.getTextureNode('output');
@@ -180,7 +236,7 @@ export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, qualit
   const aa = convertToTexture(fxaa(mapped));
   // Farbkorrektur (wie createGradePass in realism.js)
   const res = uniform(new THREE.Vector2(1280, 720));
-  const sharp = uniform(quality === 'ultra' ? 0.2 : 0.28);
+  const sharp = uniform(quality === 'ultra' ? 0.5 : 0.65);
   const graded = Fn(() => {
     const px = vec2(1).div(res);
     const s = (o) => aa.uv(screenUV.add(o)).rgb;
@@ -210,7 +266,7 @@ export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, qualit
     get checkTarget() { return aa.renderTarget || null; },
     render(showVm) {
       vmOn.value = showVm ? 1 : 0;
-      vmScene.visible = showVm;
+      vmScene.visible = showVm; fxOn.value = effects.active ? 1 : 0;
       // Sonnenposition auf dem Bildschirm
       const p = v.copy(sunDir).multiplyScalar(500).add(camera.position);
       camera.getWorldDirection(f);
@@ -218,7 +274,11 @@ export function createGpuPost(renderer, scene, camera, vmScene, vmCamera, qualit
       p.project(camera);
       sunUv.value.set(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
       strength.value = facing > 0.05 ? Math.min(1, (facing - 0.05) / 0.5) : 0;
-      post.render();
+      const pr = renderer.getPixelRatio();
+      // Kamera vorab auf das Tiefenformat des Renderers stellen: geschähe es erst beim Zeichnen, würde endView es zurücknehmen
+      if (camera.coordinateSystem !== renderer.coordinateSystem) { camera.coordinateSystem = renderer.coordinateSystem; camera.updateProjectionMatrix(); }
+      beginView(camera, Math.floor(innerWidth * pr), Math.floor(innerHeight * pr)); ssrFrame();
+      try { post.render(); } finally { endView(camera); }
     },
     setSize(w, h) {
       const pr = renderer.getPixelRatio();

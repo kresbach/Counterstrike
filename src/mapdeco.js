@@ -1,5 +1,6 @@
 // Eigener Charakter je Karte: Fassadenteile, Wahrzeichen, begehbare Häuser, Plakate, Pfützen,
 // Umgebung und bewegte Dinge (Fahnen, Vögel, Zug, Kran, Glocke). Alles nur Optik, keine Kollision.
+import { reflective } from './ssr.js';
 import * as THREE from 'three';
 import { CELL } from './config.js';
 import { W, H, cellAt, cellH, roofAt, atticAt, MAP, HOUSES, PLATFORM, ATTIC_H, HOUSE_H, DECK, ROOF_H } from './map.js';
@@ -339,6 +340,8 @@ export class MapDeco {
     if (this.puddles.length) {
       const ice = MAP.id === 'bergdorf';
       const m = new THREE.Mesh(merge(this.puddles), new THREE.MeshStandardMaterial({ color: ice ? 0xa8c4d8 : 0x20262a, roughness: 0.03, metalness: ice ? 0 : 0.35, transparent: true, opacity: ice ? 0.6 : 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, envMapIntensity: 1.4 }));
+      if (this.quality === 'ultra' && !ice) { m.material.color.set(0x77828a); m.material.metalness = 0.85; m.material.opacity = 0.82; }
+      reflective(m.material);
       m.receiveShadow = true; m.renderOrder = 1; this.scene.add(m);
     }
   }
