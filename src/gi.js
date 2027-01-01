@@ -10,7 +10,7 @@ import { SUN_DIR, skyLook } from './env.js';
 const Y0 = 0.6, DY = 1.9, NY = 5;      // Ebenen bei 0,6 / 2,5 / 4,4 / 6,3 / 8,2 m
 const SCALE = 2.4, OFF = 1.2;          // Wertebereich der Textur; Abstand des Abtastpunkts von der Fläche
 const RAYS = 56;
-const BOUNCE = 1.9;                    // Verstärkung: ersetzt die weiteren, nicht berechneten Abpraller
+const BOUNCE = 2.3;                    // Verstärkung: ersetzt die weiteren, nicht berechneten Abpraller
 export const giTex = { value: null };
 export const giSize = { value: new THREE.Vector3(1, 1, 1) };
 export const giEye = { value: new THREE.Vector4(0, 0, 0, 0) };   // w = 1: Ego-Waffe, Licht am Auge ablesen

@@ -73,12 +73,13 @@ export class TaaPass extends Pass {
           vec4 raw = texture2D(tCur, vUv);
           vec3 c = cur(vUv), mean = c, sq = c * c;
           float dmin = texture2D(tDepth, vUv).r; vec2 off = vec2(0.0);
-          for (int i = 0; i < 8; i++) {
-            vec2 o = (i < 4 ? vec2(float(i % 2) * 2.0 - 1.0, float(i / 2) * 2.0 - 1.0) : i < 6 ? vec2(float(i) * 2.0 - 9.0, 0.0) : vec2(0.0, float(i) * 2.0 - 13.0)) * px;
-            vec3 s = cur(vUv + o); mean += s; sq += s * s;
-            if (i < 4) { float d = texture2D(tDepth, vUv + o).r; if (d < dmin) { dmin = d; off = o; } }
+          // Farbe: Kreuz (4), Tiefe: Ecken (4)
+          for (int i = 0; i < 4; i++) {
+            vec2 k = vec2(float(i % 2) * 2.0 - 1.0, float(i / 2) * 2.0 - 1.0);
+            vec3 s = cur(vUv + (i < 2 ? vec2(k.x, 0.0) : vec2(0.0, k.x)) * px); mean += s; sq += s * s;
+            float d = texture2D(tDepth, vUv + k * px).r; if (d < dmin) { dmin = d; off = k * px; }
           }
-          mean /= 9.0; vec3 sd = sqrt(max(sq / 9.0 - mean * mean, vec3(0.0)));
+          mean /= 5.0; vec3 sd = sqrt(max(sq / 5.0 - mean * mean, vec3(0.0)));
           vec4 q = toPrev * vec4((vUv + off) * 2.0 - 1.0, dmin * 2.0 - 1.0, 1.0);
           vec2 pu = q.xy / q.w * 0.5 + 0.5 - off;
           vec3 o = c;
@@ -148,12 +149,11 @@ export class TaaNode extends THREE.TempNode {
       const U = uv().toVar(), px = vec2(1).div(res).toVar();
       const c = cur(U).toVar(), mean = c.toVar(), sq = c.mul(c).toVar(), dmin = dep.uv(U).r.toVar(), off = vec2(0).toVar();
       for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
-        const o = vec2(x, y).mul(px), s = cur(U.add(o)).toVar();
-        mean.addAssign(s); sq.addAssign(s.mul(s));
-        if (x && y) { const d = dep.uv(U.add(o)).r.toVar(), nearer = d.lessThan(dmin); off.assign(nearer.select(o, off)); dmin.assign(min(d, dmin)); }
+        const o = vec2(x, y).mul(px);
+        if (!x || !y) { const s = cur(U.add(o)).toVar(); mean.addAssign(s); sq.addAssign(s.mul(s)); } else { const d = dep.uv(U.add(o)).r.toVar(), nearer = d.lessThan(dmin); off.assign(nearer.select(o, off)); dmin.assign(min(d, dmin)); }
       }
-      mean.divAssign(9);
-      const sd = sqrt(max(sq.div(9).sub(mean.mul(mean)), vec3(0))).mul(1.25).toVar();
+      mean.divAssign(5);
+      const sd = sqrt(max(sq.div(5).sub(mean.mul(mean)), vec3(0))).mul(1.25).toVar();
       const ndc = U.add(off).mul(vec2(2, -2)).add(vec2(-1, 1));
       const q = this.uPrev.mul(vec4(ndc, gl ? dmin.mul(2).sub(1) : dmin, 1)).toVar();
       const pu = q.xy.div(q.w).mul(vec2(0.5, -0.5)).add(0.5).sub(off).toVar();

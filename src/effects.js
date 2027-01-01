@@ -297,7 +297,7 @@ export class Effects {
   }
 
   smoke(pos, duration) {
-    const sprites = [], n = this.quality === 'low' ? 30 : 48, L = this.lightAt(pos.x, pos.y + 2.2, pos.z);
+    const sprites = [], n = this.quality === 'low' ? 42 : 48, L = this.lightAt(pos.x, pos.y + 2.2, pos.z);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 3.8, y = 0.5 + Math.random() * 2.8;
       const t = new THREE.Vector3(pos.x + Math.cos(a) * r, pos.y + y, pos.z + Math.sin(a) * r);

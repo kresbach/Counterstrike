@@ -116,12 +116,9 @@ export function createLights(scene, quality) {
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
   sun.shadow.radius = 2;
   scene.add(sun, sun.target);
-  // Rückseitiges Füll-Licht (Himmelsreflexion von Sandwänden)
-  const bounce = new THREE.DirectionalLight(0xffd8a8, 0.3);
-  bounce.position.copy(SUN_DIR).multiplyScalar(-1).setY(0.3);
-  scene.add(bounce);
+  // (das frühere Füll-Licht von hinten ersetzt das vorberechnete Streulicht in gi.js)
   return {
-    hemi, sun, bounce,
+    hemi, sun,
     // Schattenkamera folgt dem Spieler in groben Schritten (ganze Texel gegen Flimmern, ~3 m):
     // so bleibt die Schattenkarte meist gültig und muss nur selten neu gezeichnet werden.
     // Rückgabe: true, wenn sich die Schattenkamera bewegt hat
