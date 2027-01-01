@@ -146,6 +146,47 @@ function vcMaterial(key, src) {
   }
   return m;
 }
+// Kleine Textur je Material zum Ablesen der Farbe an einer Ecke (für Fernstufe und Kleinteile)
+const texels = new Map();
+function texelReader(tex) {
+  let d = texels.get(tex);
+  if (d === undefined) {
+    d = null;
+    try {
+      const S = 64, c = document.createElement('canvas'); c.width = c.height = S;
+      const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
+      g.drawImage(tex.image, 0, 0, S, S);
+      const px = g.getImageData(0, 0, S, S).data; d = new Float32Array(S * S * 3);
+      const col = new THREE.Color();
+      for (let i = 0; i < S * S; i++) { col.setRGB(px[i * 4] / 255, px[i * 4 + 1] / 255, px[i * 4 + 2] / 255, THREE.SRGBColorSpace); d[i * 3] = col.r; d[i * 3 + 1] = col.g; d[i * 3 + 2] = col.b; }
+    } catch { d = null; }
+    texels.set(tex, d);
+  }
+  if (!d) return null;
+  const rp = tex.repeat, of = tex.offset;
+  return (u, v, out) => {
+    u = u * rp.x + of.x; v = v * rp.y + of.y; if (tex.flipY) v = 1 - v;
+    const x = Math.min(63, ((u % 1 + 1) % 1) * 64 | 0), y = Math.min(63, ((v % 1 + 1) % 1) * 64 | 0), i = (y * 64 + x) * 3;
+    out[0] = d[i]; out[1] = d[i + 1]; out[2] = d[i + 2];
+    return out;
+  };
+}
+// Kleinteile (Schnallen, Riemen) ohne eigene Textur: Farbe an den Ecken, dadurch kein eigener Zeichenaufruf
+function foldSmall(byMat) {
+  const out = new Map(), t = [1, 1, 1];
+  for (const [mat, list] of byMat) {
+    const tris = list.reduce((s, g) => s + (g.index ? g.index.count : g.attributes.position.count) / 3, 0);
+    const rd = tris < 250 && mat.type === 'MeshStandardMaterial' && !mat.transparent && mat.map && mat.normalMap ? texelReader(mat.map) : null;
+    if (!rd) { if (out.has(mat)) out.get(mat).push(...list); else out.set(mat, list); continue; }
+    for (const g of list) {
+      const uv = g.attributes.uv, n = uv.count, tint = g.userData.tint = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { rd(uv.getX(i), uv.getY(i), t); tint[i * 3] = t[0]; tint[i * 3 + 1] = t[1]; tint[i * 3 + 2] = t[2]; }
+    }
+    const fm = colMat('fold' + mat.color.getHex() + '|' + mat.roughness, { color: mat.color.clone(), roughness: mat.roughness, metalness: mat.metalness });
+    if (out.has(fm)) out.get(fm).push(...list); else out.set(fm, [...list]);
+  }
+  return out;
+}
 function collapseMaterials(byMat) {
   const groups = new Map();
   for (const [mat, list] of byMat) {
@@ -171,6 +212,7 @@ function collapseMaterials(byMat) {
         const ao = g.attributes.ao; // eingebackene Verdeckung (Falten, Achseln)
         const col = new Float32Array(n * 3), rm = new Float32Array(n * 2);
         for (let i = 0; i < n; i++) { const a = ao ? ao.getX(i) : 1; col[i * 3] = c.r * a; col[i * 3 + 1] = c.g * a; col[i * 3 + 2] = c.b * a; rm[i * 2] = r; rm[i * 2 + 1] = mt; }
+        const tint = g.userData.tint; if (tint) { for (let i = 0; i < n * 3; i++) col[i] *= tint[i]; delete g.userData.tint; }
         if (ao) g.deleteAttribute('ao');
         g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
         g.setAttribute('rm', new THREE.Float32BufferAttribute(rm, 2));
@@ -295,7 +337,7 @@ function skinBake(root, skip, key) {
   visit(root);
   let data = hit;
   if (!data) {
-    data = { parts: [...collapseMaterials(byMat)].map(([mat, list]) => { const geo = mergeGeometries(list, false); return { mat, geo }; }) };
+    data = { parts: [...collapseMaterials(foldSmall(byMat))].map(([mat, list]) => { const geo = mergeGeometries(list, false); return { mat, geo }; }) };
     data.shadow = shadowGeometry(data.parts.filter((p) => !p.mat.transparent).map((p) => p.geo));
     // beide Detailstufen hintereinander in einer Dreiecksliste, umgeschaltet über drawRange
     for (const { geo } of data.parts) {
@@ -303,6 +345,7 @@ function skinBake(root, skip, key) {
       all.set(a); all.set(b, a.length);
       geo.setIndex(new THREE.BufferAttribute(all, 1)); geo.userData = { near: [0, a.length], far: [a.length, b.length] };
     }
+    data.dist = distantGeometry(data.parts);
     baked.set(key, data);
   }
   for (const r of remove) r.parent.remove(r);
@@ -321,6 +364,11 @@ function skinBake(root, skip, key) {
     sm.bind(skeleton, BIND_ID);
     meshes.push(sm);
   }
+  // Ferne: die ganze Figur als ein einziges einfaches Netz ohne Texturen (Farben an den Ecken)
+  const dist = new THREE.SkinnedMesh(data.dist.clone(), distantMaterial());
+  dist.castShadow = false; dist.userData.noCast = true; dist.receiveShadow = true; dist.boundingSphere = sphere; dist.visible = false;
+  root.add(dist); dist.bind(skeleton, BIND_ID);
+  meshes.dist = dist;
   // Schatten: ein einziger vereinfachter Körper statt eines Durchgangs je Material
   const caster = new THREE.SkinnedMesh(data.shadow.clone(), CASTER);
   caster.castShadow = true; caster.receiveShadow = false; caster.boundingSphere = sphere; caster.userData.caster = true;
@@ -357,11 +405,52 @@ function farIndex(g) {
   for (let t = 0; t < ix.length; t += 3) { const A = id[ix[t]], B = id[ix[t + 1]], D = id[ix[t + 2]]; if (A !== B && B !== D && A !== D) out.push(A, B, D); }
   return out;
 }
+let distMat = null;
+function distantMaterial() { return distMat || (distMat = vcMaterial('fern', new THREE.MeshStandardMaterial())); }
+// Fernstufe: Ecken je Bauteil in 3,2-cm-Zellen (Kopf 2 cm) mitteln, Farbe aus Textur und Ecken
+function distantGeometry(parts) {
+  const cell = new Map(), P = [], N = [], C = [], R = [], cnt = [], si = [], sw = [], idx = [], t = [1, 1, 1];
+  parts.forEach(({ mat, geo }, pi) => {
+    if (mat.transparent && mat.opacity < 0.7) return;
+    const at = geo.attributes, p = at.position.array, nn = at.normal.array, uv = at.uv.array, a = at.skinIndex.array, w = at.skinWeight.array, vc = mat.vertexColors && at.color ? at.color.array : null, rm = at.rm ? at.rm.array : null;
+    const rd = mat.map ? texelReader(mat.map) : null, n = p.length / 3, id = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+      const head = p[i * 3 + 1] > 1.58, G = head ? 0.02 : 0.032;
+      // Vorder- und Rückseiten getrennt halten (dünne Teile fallen sonst zusammen)
+      const side = (nn[i * 3] > 0 ? 1 : 0) + (nn[i * 3 + 2] > 0 ? 2 : 0);
+      const k = pi + '|' + side + '|' + mainBone(a, w, i) + '|' + Math.round(p[i * 3] / G) + '|' + Math.round(p[i * 3 + 1] / G) + '|' + Math.round(p[i * 3 + 2] / G);
+      let v = cell.get(k);
+      if (v === undefined) {
+        cell.set(k, v = cnt.length); cnt.push(0); P.push(0, 0, 0); N.push(0, 0, 0); C.push(0, 0, 0); R.push(rm ? rm[i * 2] : mat.roughness, rm ? rm[i * 2 + 1] : mat.metalness);
+        for (let q = 0; q < 4; q++) { si.push(a[i * 4 + q]); sw.push(w[i * 4 + q]); }
+      }
+      t[0] = t[1] = t[2] = 1; if (rd) rd(uv[i * 2], uv[i * 2 + 1], t);
+      const mc = vc ? null : mat.color;
+      cnt[v]++;
+      for (let q = 0; q < 3; q++) { P[v * 3 + q] += p[i * 3 + q]; N[v * 3 + q] += nn[i * 3 + q]; C[v * 3 + q] += t[q] * (vc ? vc[i * 3 + q] : q === 0 ? mc.r : q === 1 ? mc.g : mc.b); }
+      id[i] = v;
+    }
+    const [s, c] = geo.userData.near, ix = geo.index.array;
+    for (let q = s; q < s + c; q += 3) { const A = id[ix[q]], B = id[ix[q + 1]], D = id[ix[q + 2]]; if (A !== B && B !== D && A !== D) idx.push(A, B, D); }
+  });
+  for (let v = 0; v < cnt.length; v++) {
+    const l = Math.hypot(N[v * 3], N[v * 3 + 1], N[v * 3 + 2]) || 1;
+    for (let q = 0; q < 3; q++) { P[v * 3 + q] /= cnt[v]; C[v * 3 + q] /= cnt[v]; N[v * 3 + q] /= l; }
+  }
+  const g = new THREE.BufferGeometry(), F = (k, arr, n) => g.setAttribute(k, new THREE.Float32BufferAttribute(arr, n));
+  F('position', P, 3); F('normal', N, 3); F('color', C, 3); F('rm', R, 2); F('uv', new Float32Array(cnt.length * 2), 2); F('skinWeight', sw, 4);
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); g.setIndex(idx);
+  return g;
+}
 // Ecken in 3,5-cm-Zellen zusammenfassen; für den Schattenwurf reicht das
 const CASTER = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 export const SHADOW_LAYER = 6;
 let gpuShadow = false;
-export function setGpuShadow(on) { gpuShadow = on; }
+export function setGpuShadow(on) {
+  // WebGPU wandelt die Knochen-Nummern in ein Format um, das WebGL nicht annimmt: nach einem Wechsel neu aufbauen
+  if (on !== gpuShadow) baked.clear();
+  gpuShadow = on;
+}
 function shadowGeometry(geos) {
   const C = 0.035, cell = new Map(), pos = [], si = [], sw = [], idx = [];
   for (const g of geos) {
@@ -805,11 +894,16 @@ export function createCharacter(team, seed = 0) {
     resetRagdoll() { this.rag = null; },
     // Detailstufe nach Entfernung (vom Zoom bereinigt), mit etwas Spielraum gegen Hin- und Herspringen
     setDetail(d) {
-      const far = this.farLod ? d > 14 : d > 16;
-      if (far === !!this.farLod) return;
-      this.farLod = far;
-      for (const m of skins) m.geometry.setDrawRange(...m.geometry.userData[far ? 'far' : 'near']);
+      const L = this.lod || 0;
+      const l = d > (L > 1 ? 22 : 24) ? 2 : d > (L > 0 ? 14 : 16) ? 1 : 0;
+      if (l === L) return;
+      this.lod = l;
+      if (l < 2) for (const m of skins) m.geometry.setDrawRange(...m.geometry.userData[l ? 'far' : 'near']);
+      this.showSkins();
     },
+    // hinter Häusern verdeckt: Körper nicht zeichnen (der Schatten bleibt)
+    setCulled(c) { if (c !== !!this.culled) { this.culled = c; this.showSkins(); } },
+    showSkins() { const c = !!this.culled, f = this.lod === 2; for (const m of skins) m.visible = !c && !f; skins.dist.visible = !c && f; },
     dispose() {
       root.parent && root.parent.remove(root);
       gunHolder.clear(); // Waffengeometrien sind zwischengespeichert und werden weiterverwendet

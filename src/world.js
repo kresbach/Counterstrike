@@ -1,4 +1,5 @@
 // Baut die detaillierte 3D-Welt aus dem Raster.
+import { initOcclusion, tileMesh } from './occlusion.js';
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -608,6 +609,7 @@ export function buildWorld(scene, quality) {
   MD.finishDecals(MD.merge);
 
   // ---------- Wandgeometrie fertigstellen ----------
+  const big = [];
   for (const [k, b] of Object.entries(gb)) {
     const g = b.build();
     if (!g) continue;
@@ -627,9 +629,9 @@ export function buildWorld(scene, quality) {
     }
     m.castShadow = !k.endsWith('F');
     m.receiveShadow = true;
-    scene.add(m);
+    scene.add(m); big.push(m);
   }
-  deco.build(scene, mats);
+  for (const m of deco.build(scene, mats)) big.push(m);
 
   // Punktlichter (Tunnel)
   const pl = [];
@@ -640,7 +642,8 @@ export function buildWorld(scene, quality) {
     scene.add(p); pl.push(p);
   }
   const ups = MD.updates;
-  return { lights: pl, lods: [...(deco.lods || []), ...LODS], update: (now, cam, snd) => { for (const u of ups) u(now, cam, snd); } };
+  initOcclusion();
+  return { lights: pl, tiled: big.map(tileMesh).filter(Boolean), lods: [...(deco.lods || []), ...LODS], update: (now, cam, snd) => { for (const u of ups) u(now, cam, snd); } };
 }
 
 // ---------------- Deko an Wandflächen ----------------

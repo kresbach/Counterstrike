@@ -24,7 +24,10 @@ import { Sound } from './audio.js';
 import { Stats } from './stats.js';
 import { Props } from './props.js';
 import { KillCam, KC } from './killcam.js';
+import { ShadowCache } from './shadowcache.js';
+import { updateOcclusion, boxHidden } from './occlusion.js';
 
+const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _bx = new THREE.Box3();
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 const HIT_MULT = { head: 4, chest: 1, stomach: 1.25, legs: 0.75 };
 // Team-Deathmatch: Spieldauer, Wiedereinstieg, Schutz nach dem Erscheinen, Zeit für die Waffenwahl
@@ -101,6 +104,7 @@ export class Game {
     this.viewmodel = new ViewModel();
     this.viewmodel.setEnvironment(this.scene.environment);
     if (this.gpu) this.lights.sun.shadow.autoUpdate = false;
+    this.shadowCache = Q === 'low' ? null : new ShadowCache(this);
     this.shadowSig = null; this.shadowAt = -1; this.shadowFrame = -9;
     this.post = Q === 'low' || this.gpu ? null : createComposer(this.renderer, this.scene, this.camera, this.viewmodel.scene, this.viewmodel.camera, Q, this.sky);
     this.hud = new HUD(this);
@@ -1574,6 +1578,7 @@ export class Game {
       cam.rotation.y += (Math.random() - 0.5) * 0.03 * this.camShake;
     }
     if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
+    updateOcclusion(cam.position);
     for (const e0 of this.entities) {
       // Killcam: Figuren aus der Aufzeichnung darstellen
       const e = this.kc.proxy(e0);
@@ -1587,13 +1592,19 @@ export class Game {
       const sh = d2 < 484;
       if (e0.model.shadowOn !== sh) { e0.model.shadowOn = sh; e0.model.root.traverse((o) => { if (o.isMesh && !o.userData.noCast) o.castShadow = sh; }); }
       e0.model.setDetail(Math.sqrt(d2) * Math.tan(cam.fov * Math.PI / 360) / 0.77);
-      if (!far || (this.frameNo + e0.id) % 2 === 0) e0.model.update(e, far ? dt * 2 : dt, this.now);
       // Ego-Sicht: die eigene bzw. beobachtete Figur nie zeichnen, ebenso Figuren direkt an der Kamera
       // (sonst ragen deren Waffe und Hände neben der Ego-Waffe ins Bild)
       const tp = !!this.thirdPerson();
       let vis = e0 !== vr || tp;
       if (vis && !tp && vr && e.alive && Math.hypot(e.pos.x - cam.position.x, e.pos.z - cam.position.z) < 0.75 && Math.abs(e.pos.y + 1 - cam.position.y) < 1.3) vis = false;
-      e0.model.root.visible = vis;
+      // hinter Häusern: Körper nicht zeichnen, ohne sichtbaren Schatten auch seltener bewegen
+      const hid = vis && boxHidden(e.pos.x - 1.1, e.pos.z - 1.1, e.pos.x + 1.1, e.pos.z + 1.1, e.pos.y + 2.2);
+      const was = e0.model.culled;
+      e0.model.setCulled(hid);
+      const every = hid && !sh && e.alive ? 4 : far ? 2 : 1;
+      e0.model.animDt = (e0.model.animDt || 0) + dt;
+      if (every === 1 || (was && !hid) || (this.frameNo + e0.id) % every === 0) { e0.model.update(e, e0.model.animDt, this.now); e0.model.animDt = 0; }
+      e0.model.root.visible = vis && !(hid && !sh);
     }
     this.frameNo = (this.frameNo || 0) + 1;
     const lightMoved = this.lights.follow(cam.position);
@@ -1656,8 +1667,33 @@ export class Game {
       const d = l.box.distanceToPoint(p);
       // kleine Schaltschwelle gegen Flackern an der Grenze
       const near = l.near ? d < l.dist + 2 : d < l.dist;
-      if (near !== l.near) { l.near = near; l.hi.visible = near; if (l.lo) l.lo.visible = !near; }
+      const b = l.box, hid = boxHidden(b.min.x, b.min.z, b.max.x, b.max.z, b.max.y);
+      if (near !== l.near || hid !== l.hid) { l.near = near; l.hid = hid; l.hi.visible = near && !hid; if (l.lo) l.lo.visible = !near && !hid; }
     }
+    // große Netze: nur den Abschnitt mit sichtbaren Kacheln zeichnen
+    const cam = this.camera; cam.updateMatrixWorld();
+    _fr.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    for (const T of this.world.tiled) {
+      let a = -1, z = 0;
+      for (const e of T.tiles) {
+        _bx.min.set(e.x0, e.y0, e.z0); _bx.max.set(e.x1, e.y1, e.z1);
+        if (!_fr.intersectsBox(_bx) || boxHidden(e.x0, e.z0, e.x1, e.z1, e.y1)) continue;
+        if (a < 0) a = e.start; z = e.end;
+      }
+      T.mesh.visible = a >= 0;
+      if (a >= 0) T.mesh.geometry.setDrawRange(a, z - a);
+    }
+  }
+
+  // Alles aus Kamerasicht Ausgeblendete kurz einblenden (für die Schattenkarte); liefert die Rücknahme
+  uncull() {
+    const L = this.world.lods || [], T = this.world.tiled || [], sv = T.map(({ mesh: m }) => [m.visible, m.geometry.drawRange.start, m.geometry.drawRange.count]);
+    for (const l of L) { l.hi.visible = l.near; if (l.lo) l.lo.visible = !l.near; }
+    for (const { mesh: m } of T) { m.visible = true; m.geometry.setDrawRange(0, Infinity); }
+    return () => {
+      for (const l of L) { l.hi.visible = l.near && !l.hid; if (l.lo) l.lo.visible = !l.near && !l.hid; }
+      T.forEach(({ mesh: m }, i) => { m.visible = sv[i][0]; m.geometry.setDrawRange(sv[i][1], sv[i][2]); });
+    };
   }
 
   // Schatten-Cache: Gebäude werfen immer dieselben Schatten. Die Schattenkarte wird daher nur neu
@@ -1665,22 +1701,26 @@ export class Game {
   // schattenwerfendes Objekt (Figur, Granate, fallende Waffe) bewegt hat.
   updateShadowCache(lightMoved) {
     if (this.quality === 'low') return;
-    let sig = 0, n = 0;
+    let sig = 0, n = 0, still = this.shadowBump * 977 + (this.bombMesh.visible ? 1 + Math.round(this.bombMesh.position.x * 40) : 0);
+    const dyn = [], dynFar = [], cp = this.camera.position;
     const q = (v) => Math.round(v * 40); // 2,5 cm / ~1,5°
     for (const e of this.entities) {
       if (!e.model.shadowOn || !e.model.root.visible) continue;
-      n++;
+      n++; dyn.push(e.model.root);
       sig = (sig * 31 + q(e.pos.x) * 7 + q(e.pos.y) * 13 + q(e.pos.z) * 17 + q(e.yaw) * 3 + q(e.pitch) + q(e.crouchAmt) * 5 + (e.alive ? 1 : 2)) | 0;
     }
-    for (const g of this.grenades) if (g.mesh) { n++; sig = (sig * 31 + q(g.mesh.position.x) + q(g.mesh.position.y) * 3 + q(g.mesh.position.z) * 5) | 0; }
-    for (const d of this.drops) if (!d.rest) { n++; sig = (sig * 31 + q(d.pos.x) + q(d.pos.y) * 3 + q(d.pos.z) * 5) | 0; }
-    sig = (sig * 31 + n + this.shadowBump * 977) | 0;
+    for (const g of this.grenades) if (g.mesh) { n++; if (g.mesh.position.distanceToSquared(cp) < 676) dyn.push(g.mesh); else dynFar.push(g.mesh); sig = (sig * 31 + q(g.mesh.position.x) + q(g.mesh.position.y) * 3 + q(g.mesh.position.z) * 5) | 0; }
+    for (const d of this.drops) if (d.rest) still = (still * 31 + q(d.pos.x) + q(d.pos.z) * 3) | 0; else { n++; if (d.mesh.position.distanceToSquared(cp) < 676) dyn.push(d.mesh); else dynFar.push(d.mesh); sig = (sig * 31 + q(d.pos.x) + q(d.pos.y) * 3 + q(d.pos.z) * 5) | 0; }
+    sig = (sig * 31 + n + still) | 0;
     // nahe Figuren bewegen auch im Stand Arme und Oberkörper: dann wenigstens 8-mal je Sekunde auffrischen
     const idleRefresh = n > 0 && this.now - this.shadowAt > 0.125;
     // „Schön“: höchstens jedes zweite Bild (30 Hz), „Ultra“: jedes Bild
     const minGap = this.quality === 'high' ? 2 : 1;
     const dirty = lightMoved || sig !== this.shadowSig || idleRefresh || this.shadowAt < 0;
     if (!dirty || this.frameNo - this.shadowFrame < minGap && !lightMoved) return;
+    const C = this.shadowCache;
+    if (lightMoved || still !== this.shadowStill) { C.dirty = true; this.shadowStill = still; }
+    C.dyn = dyn; C.skip = new Set([...dyn, ...dynFar]);
     this.shadowSig = sig; this.shadowAt = this.now; this.shadowFrame = this.frameNo;
     if (this.gpu) this.lights.sun.shadow.needsUpdate = true;
     else this.renderer.shadowMap.needsUpdate = true;
@@ -1709,6 +1749,7 @@ export class Game {
 
   dispose() {
     this.over = true;
+    if (this.shadowCache) this.shadowCache.dispose();
     this.renderer.dispose();
   }
 }

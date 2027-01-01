@@ -46,6 +46,38 @@ const normalMapFix = {
   },
 };
 
+// Leistung: Punktlichter (Mündungsfeuer, Explosionen, Lampen) kosten nur dort Rechenzeit, wo sie leuchten.
+// Ausschalten über die Sichtbarkeit würde alle Shader neu übersetzen, daher eine Abfrage im Shader.
+const pointLightSkip = {
+  name: 'three-pointlight-skip',
+  setup(b) {
+    const patch = (src, from, to, name) => { if (!src.includes(from)) throw new Error(name + ': Stelle nicht gefunden'); return src.replace(from, to); };
+    b.onLoad({ filter: /lights_fragment_begin\.glsl\.js$/ }, async (args) => ({
+      // erstes Vorkommen = Schleife über die Punktlichter
+      contents: patch(await fs.promises.readFile(args.path, 'utf8'), 'RE_Direct( directLight,', 'if ( directLight.visible ) RE_Direct( directLight,', 'pointlight-glsl'), loader: 'js',
+    }));
+    b.onLoad({ filter: /PointLightNode\.js$/ }, async (args) => {
+      let src = await fs.promises.readFile(args.path, 'utf8');
+      src = patch(src, "import { Fn } from '../tsl/TSLBase.js';", "import { Fn, If } from '../tsl/TSLBase.js';", 'pointlight-import');
+      src = patch(src, 'const lightColor = color.mul( lightAttenuation );', 'const lightColor = color.mul( lightAttenuation ).toVar();', 'pointlight-color');
+      src = patch(src, 'lightingModel.direct( {', 'If( lightColor.r.add( lightColor.g ).add( lightColor.b ).greaterThan( 0 ), () => lightingModel.direct( {', 'pointlight-if');
+      src = patch(src, '}, builder.stack, builder );', '}, builder.stack, builder ) );', 'pointlight-end');
+      return { contents: src, loader: 'js' };
+    });
+    // Schattenkarte: Aktualisierung an den Zwischenspeicher (src/shadowcache.js) übergeben
+    b.onLoad({ filter: /lighting[\\/]ShadowNode\.js$/ }, async (args) => ({
+      contents: patch(await fs.promises.readFile(args.path, 'utf8'), 'updateShadow( frame ) {', `updateShadow( frame ) {
+
+		const cache = this.light.userData.shadowCache;
+		if ( cache ) cache.updateGpu( this, frame ); else this.drawShadow( frame );
+
+	}
+
+	drawShadow( frame ) {`, 'shadow-cache'), loader: 'js',
+    }));
+  },
+};
+
 // Textur-Thread: eigenes kleines Bündel (ohne Renderer), als Text ins Spiel eingebettet und
 // dort als Blob-Worker gestartet – so bleibt es eine einzige Skriptdatei.
 const workerStub = {
@@ -68,7 +100,7 @@ const opts = {
   bundle: true, minify: !watch && !process.env.NOMIN, format: 'iife',
   outfile: path.join(here, '../dist/game.js'),
   define: { __TEXWORKER_SRC__: JSON.stringify(workerSrc), __TEX_VERSION__: JSON.stringify(texVersion) },
-  plugins: [threeAlias, depthSamplerFix, normalMapFix], logLevel: 'info',
+  plugins: [threeAlias, depthSamplerFix, normalMapFix, pointLightSkip], logLevel: 'info',
 };
 if (watch) await (await esbuild.context(opts)).watch();
 else await esbuild.build(opts);
